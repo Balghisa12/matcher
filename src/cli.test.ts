@@ -256,3 +256,44 @@ it('upgrades a populated starter schema atomically and preserves a manual claim'
       tax_free_total: '82.94', vat_amount: null, due_date: '2026-01-15', date_type: 'date' }]);
   } finally { await legacy.end(); }
 });
+
+it('requires a reference when a Paid SFR bill also fits the debit', async () => {
+  await bill(11,29.99,'SFR-0126','SFR','2026-01-13');
+  await bill(12,29.99,'SFR-0226','SFR','2026-02-12');
+  await fixture.query("update buying_invoice set invoice_status='Paid' where id=$1",[id(11)]);
+  await payment(21,-29.99,'PRLV SEPA SFR');
+  await fixture.query("update transaction set date='2026-01-14' where id=$1",[id(21)]);
+  expect.soft((await run()).stdout).toMatch(/Matched 0\b/);
+  expect.soft(await links()).toEqual([null]);
+  expect(await writeCount()).toBe(0);
+
+  await fixture.query("update transaction set reference='SFR-0126' where id=$1",[id(21)]);
+  expect((await run()).stdout).toMatch(/Matched 0\b/);
+  expect(await links()).toEqual([null]);
+  expect(await writeCount()).toBe(0);
+
+  await fixture.query("update transaction set reference='SFR-0226' where id=$1",[id(21)]);
+  expect((await run()).stdout).toMatch(/Matched 1\b/);
+  expect(await links()).toEqual([id(12)]);
+  expect((await run()).stdout).toMatch(/Matched 0\b/);
+  expect(await writeCount()).toBe(1);
+});
+
+it('counts Pending and claimed same-supplier bills but ignores irrelevant alternatives', async () => {
+  await fixture.query("insert into company values ($1,'123456789','Other')",[id(3)]);
+  for (let n = 1; n <= 7; n++) {
+    await bill(10+n,n);
+    await bill(30+n,n,'ALT-'+n,' sfr ');
+    await payment(20+n,-n);
+  }
+  await fixture.query("update buying_invoice set invoice_status='Pending' where id=$1",[id(31)]);
+  await payment(40,-2,'manual',null,32);
+  await fixture.query('update buying_invoice set deleted_at=now() where id=$1',[id(33)]);
+  await fixture.query('update buying_invoice set company_id=$1 where id=$2',[id(3),id(34)]);
+  await fixture.query("update buying_invoice set supplier_name='Onet', invoice_status='Paid' where id=$1",[id(35)]);
+  await fixture.query("update buying_invoice set due_date='2026-02-15' where id=$1",[id(36)]);
+  await fixture.query('update buying_invoice set vat_amount=0.01 where id=$1',[id(37)]);
+  expect((await run()).stdout).toMatch(/Matched 5\b/);
+  expect(await links()).toEqual([null,null,id(13),id(14),id(15),id(16),id(17),id(32)]);
+  expect(await writeCount()).toBe(5);
+});

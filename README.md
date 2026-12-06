@@ -66,7 +66,7 @@ npm start
 npm start
 ```
 
-The example reset targets the newly created disposable database. To choose another company use `npm start -- 123456789`. The default SIREN is 900997767. To measure candidate selection, run the following after a fresh disposable reset and before the first matcher run, from the checkout root.
+On the complete sample, the two runs report 29 new matches and then zero. The example reset targets the newly created disposable database. To choose another company use `npm start -- 123456789`. The default SIREN is 900997767. To measure candidate selection, run the following after a fresh disposable reset and before the first matcher run, from the checkout root.
 
 ```sh
 { echo 'ANALYZE; PREPARE candidates(uuid) AS'; cat src/candidates.sql; echo "; EXPLAIN (ANALYZE, BUFFERS) EXECUTE candidates('c0000000-0000-4000-8000-00000000000a');"; } | docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d matcher_demo
