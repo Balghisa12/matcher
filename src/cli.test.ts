@@ -338,7 +338,7 @@ it('corrects only the named, currently owned assignment and retains a durable ho
       { env: { ...process.env, PGDATABASE: database } });
   const logged = await fixture.query(`select company_id, matcher_version,transaction_id,previous_invoice_id,
     invoice_id,reason from match_run join match_link on run_id=id where run_id=$1 order by transaction_id`,[runId]);
-  expect(logged.rows).toEqual([1,2,3].map(n => ({company_id:id(1),matcher_version:'1.1.0',
+  expect(logged.rows).toEqual([1,2,3].map(n => ({company_id:id(1),matcher_version:'1.1.1',
     transaction_id:id(20+n),previous_invoice_id:null,invoice_id:id(10+n),reason:'supplier'})));
   await fixture.query('update transaction set matched_invoice_id=$1 where id=$2',[id(13),id(21)]);
   await fixture.query('update transaction set matched_invoice_id=matched_invoice_id where id=$1',[id(22)]);
@@ -452,4 +452,66 @@ it('sees a concurrent manual reconfirmation before correcting', async () => {
   expect(await correction).toContain('Assignment has changed');
   expect(await links()).toEqual([id(11)]);
   expect((await fixture.query('select corrected_at from match_link')).rows).toEqual([{corrected_at:null}]);
+});
+
+it('preserves a historical full supplier name when only the shortened supplier is payable', async () => {
+  await bill(11,120,'54','Studio','2026-01-31');
+  await bill(12,120,'S54-82','Studio 54','2025-11-30');
+  await fixture.query("update buying_invoice set invoice_status='Paid' where id=$1",[id(12)]);
+  await payment(3,-120,'SEPA Studio 54');
+  await fixture.query("update transaction set date='2026-01-31'");
+  const first = await run();
+  const saved = await fixture.query(`select t.matched_invoice_id, i.supplier_name from transaction t
+    left join buying_invoice i on i.id=t.matched_invoice_id`);
+  expect.soft(saved.rows).toEqual([{matched_invoice_id:null,supplier_name:null}]);
+  expect.soft(first.stdout).toMatch(/Matched 0\b/);
+  expect.soft(await writeCount()).toBe(0);
+  await fixture.query("update transaction set reference='54'");
+  expect((await run()).stdout).toMatch(/Matched 0\b/);
+  expect(await links()).toEqual([null]);
+  expect((await fixture.query('select * from match_link')).rowCount).toBe(0);
+});
+
+it.each(['unknown','other company','deleted'])('allows embedded references with a longer name %s', async scope => {
+  await bill(11,120,'54','Studio');
+  if (scope !== 'unknown') {
+    await bill(12,120,'S54-82','Studio 54');
+    if (scope === 'deleted') await fixture.query('update buying_invoice set deleted_at=now() where id=$1',[id(12)]);
+    else {
+      await fixture.query("insert into company values ($1,'123456789','Other')",[id(4)]);
+      await fixture.query('update buying_invoice set company_id=$1 where id=$2',[id(4),id(12)]);
+    }
+  }
+  await payment(3,-120,'SEPA Studio 54');
+  expect((await run()).stdout).toMatch(/Matched 1\b/);
+  expect(await links()).toEqual([id(11)]);
+  expect((await run()).stdout).toMatch(/Matched 0\b/);
+});
+
+it('checks full supplier readings around bank IDs and other embedded references', async () => {
+  await bill(11,120,'54','Studio'); await bill(12,10,'OLD',' Studio\t 54 ');
+  await payment(3,-120,'SEPA Studio 54 BNK-3');
+  expect.soft((await run()).stdout).toMatch(/Matched 0\b/);
+  expect.soft(await links()).toEqual([null]);
+  // Removing 54 reads "Studio A-9". Removing A-9 reads the known "Studio 54".
+  await bill(13,60,'54-X','Studio A-9');
+  await bill(14,22,'A-9','Studio 54-X');
+  await payment(4,-60,'SEPA Studio 54-X A-9');
+  expect((await run()).stdout).toMatch(/Matched 0\b/);
+  expect(await links()).toEqual([null,null]);
+});
+
+it('reserves the merchant digit when the same token also occurs separately', async () => {
+  await bill(11,120,'54','Studio'); await bill(12,10,'OLD','Studio 54');
+  await payment(3,-120,'SEPA Studio 54 54','54');
+  expect((await run()).stdout).toMatch(/Matched 0\b/);
+  expect(await links()).toEqual([null]);
+});
+
+it('keeps historical shortened names outside the amount/date contest', async () => {
+  await bill(11,10,'54','Studio'); await bill(12,120,'NEW','Studio 54');
+  await payment(3,-120,'SEPA Studio 54');
+  expect((await run()).stdout).toMatch(/Matched 1\b/);
+  expect(await links()).toEqual([id(12)]);
+  expect((await run()).stdout).toMatch(/Matched 0\b/);
 });

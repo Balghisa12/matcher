@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { PoolClient } from 'pg';
 import { version } from '../package.json';
 import { db } from './db';
-import { matchReason, type Evidence } from './evidence';
+import { matchReason, supplierReader, type Evidence } from './evidence';
 
 const candidatesSql = readFileSync(join(__dirname, 'candidates.sql'), 'utf8');
 type Candidate = Evidence & { transaction_id: string; invoice_id: string };
@@ -49,8 +49,17 @@ export function runAutoMatching(siren: string, run = randomUUID()) {
     await client.query('insert into match_run(id,company_id,matcher_version) values ($1,$2,$3)',
       [run, company, version]);
     const candidates = await client.query<Candidate>(candidatesSql, [company]);
+    // Check merchant identity across the company's history, once per run.
+    // Amount, date, claims and status still govern which bills can compete.
+    const names = await client.query<{ name: string | null }>(`
+      select distinct matching_supplier(supplier_name) as name from (
+        select distinct supplier_name from buying_invoice
+        where company_id=$1 and deleted_at is null and supplier_name is not null
+      ) suppliers
+    `, [company]);
+    const readSupplier = supplierReader(names.rows.map(row => row.name));
     const links = candidates.rows.flatMap(row => {
-      const reason = matchReason(row);
+      const reason = matchReason(row, readSupplier);
       return reason ? [{ ...row, reason }] : [];
     });
     const result = await client.query(`
