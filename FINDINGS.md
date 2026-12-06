@@ -1,0 +1,29 @@
+# Findings, ranked by accounting harm
+
+1. An unconditional UPDATE can erase a person's reconciliation. The original CLI overwrote a manual invoice ID even after waiting for its row lock in the review's two-session experiment.
+2. Absolute amounts admit incoming receipts. Independent choices can allocate two full payments to one bill. Both occurred in controlled fixtures. The seed includes a second €360 OVH debit against an already claimed invoice.
+3. The score rewards a substring of either supplier or number, ignores remittance and always chooses a winner. Empty strings can beat meaningful evidence and ties depend on row order. BNK-2026-000054 names Onet F-2026-00033. A proposed ToPay filter removes that Paid bill and leaves La Poste at €82.94. This is a counterexample to trusting a unique eligible amount, not an observed La Poste assignment by the original job.
+4. Nullable evidence can throw or coerce missing VAT to zero. REAL can collapse distinct cents, and millisecond arithmetic across local and UTC midnights moved both calendar boundaries in the Paris review fixture.
+5. The original CLI swallowed a PostgreSQL write failure and exited successfully after committing part of its run. A retry counted existing links again.
+6. Interpolated SIREN lookup takes the first company on duplicate input. An orphaned bank account silently drops its transaction from the join.
+7. For the default company the repeated SELECTs return 1,200 × 35,017 = 42,020,400 invoice rows. This count describes database traffic, not elapsed time or matching accuracy.
+
+## Decisions and limits
+
+The forward migration installs decimal amounts and SQL dates. It assumes one EUR ledger and source amounts with at most two fraction digits. NULL VAT means unknown. Populated starter databases can upgrade in place. The migration rejects values outside the range where adjacent cents remain distinct in REAL, values that fail a cent round-trip, and invalid ISO dates. It reports the first affected row and rolls back. Recover suspect amounts from source. Historical REAL cannot establish whether the feed originally had sub-cent precision.
+
+Booked and ToPay are provisional eligibility rules. Paid may be an invoice workflow state rather than proof of a bank settlement. Haz should confirm the lifecycle and the currency contract with product. The job preserves every existing pointer, including claims on deleted rows pending a reversal policy. Partial payments need a separate allocation amount and outstanding-balance model. There is no global unique invoice constraint.
+
+With no invoice reference, exactly one eligible bill and one eligible payment must fit, and the complete supplier name must agree. A trusted reference can choose between multiple numbered bills for one debit. If *any* of its candidate bills also fits another debit, the job leaves that debit open. Removing an accepted debit therefore cannot resolve a rival's ambiguity on retry.
+
+The bank fields and invoice numbers share PostgreSQL case folding and outer-whitespace removal. Punctuation and leading zeros remain significant. In this feed the remittance holds a whole identifier or a copy of the bank row's remote ID. In the label, whitespace separates tokens. Digit-bearing tokens and repetitions of the remittance are reference evidence, excluding copies of the remote ID. All invoice evidence must agree on one number that occurs once among all bills of the company, including ineligible bills. The remaining label, after stripping known payment prefixes, must equal the whole supplier name. Labels without a verifiable supplier, unfamiliar aliases, decorated references and digit-bearing merchant names can cause abstention. Confirm the provider grammar before widening it.
+
+The matcher takes table locks before selection under READ COMMITTED. This includes ordinary manual writers that use no matcher-specific lock. A previously started writer finishes first. Once acquired, the locks stabilize account ownership, company lookup, invoices, claims and competing payments through the guarded update and commit. Jobs for different tenants also serialize and can delay ingestion. Measure contention before deployment. For greater concurrency, coordinate all claim writers on shared per-invoice and per-payment locks. Consider structured exception reporting for orphan accounts and abstentions. The seed contains no ground truth for measuring accuracy.
+
+## Verification
+
+The pre-change CLI failed both new integration regressions. It wrote three links twice, including a receipt and a replacement for a manual claim. In the lock-controlled overlap it overwrote manual invoice 12 with 11. The revised CLI preserved 12 and reported zero new links. The suite also audits committed updates across two waiting jobs and injects a PostgreSQL constraint failure before retrying.
+
+The suite passed 30 tests. New CLI fixtures selected A-42 over A-420 once, kept A-420 unclaimed when A-42 was Paid, accepted case and outer-whitespace differences, and vetoed canonical number collisions. A populated-schema test rejected an unsafe amount and an impossible date, checked rollback, then verified decimal values, NULL VAT and the original manual invoice ID after upgrade.
+
+On PostgreSQL 16 the fresh reset and the separate full starter-seed upgrade both produced 31 new links then zero. The upgraded database contained 35,417 invoices, 1,501 bank transactions and its one existing link before matching. After ANALYZE on the fresh seed, before any writes, the actual candidate SELECT scanned the company's 35,017 bills once and joined 792 eligible pairs. It sent 169 rows to TypeScript for evidence checks. EXPLAIN (ANALYZE, BUFFERS) reported 52.036 ms execution, 581 shared buffer hits and 428/429 temporary blocks read/written. Checking canonical identifier reuse includes ineligible invoices and its sort spilled to disk. This timing covers server-side selection only.

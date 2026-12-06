@@ -2,7 +2,8 @@ import { db } from './src/db';
 import { runAutoMatching } from './src/matcher';
 
 async function main() {
-  await runAutoMatching('900997767');
+  const count = await runAutoMatching(process.argv[2] ?? '900997767');
+  console.log(`Matched ${count} new transactions`);
   await db.end();
 }
 
