@@ -12,8 +12,7 @@ to notice it.
 
 - `migrations/`: the database schema.
 - `seeds/`: a deterministic dataset for two companies.
-- `src/matcher.ts`: the matching job. A colleague shipped this first implementation under
-  time pressure. It works and produces matches.
+- `src/matcher.ts`: the revised matching job and guarded operator correction.
 - `main.ts`: the entry point. It runs the job for one company and prints a summary.
 
 Here's how the job is meant to work. It goes through every unmatched outgoing transaction of a
@@ -74,10 +73,50 @@ On the complete sample, the two runs report 29 new matches and then zero. The ex
 
 ## Upgrade an existing starter database
 
-From the checkout root, apply the forward migration **once** to the populated PostgreSQL 16 database before running the revised CLI. The example uses the compose database named `matching`.
+From the checkout root, apply the type migration **once**, followed by the decision migration below, to the populated PostgreSQL 16 database before running the revised CLI. The example uses the compose database named `matching`.
 
 ```sh
 docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d matching < migrations/20260102000000_matching_types.sql
 ```
 
 With a local PostgreSQL client, use `psql -v ON_ERROR_STOP=1 -d "$PGDATABASE" -f migrations/20260102000000_matching_types.sql` against the intended database. The upgrade rewrites the money and date columns under table locks, so schedule it when writes can wait. NULLs and existing links survive. It accepts valid YYYY-MM-DD dates and assumes legacy money came from cent-valued inputs. Below 131,072 in absolute value, the nearest cent must round-trip to the original REAL. At larger magnitudes distinct cents can share a REAL. An invalid date or unsafe amount aborts all changes with the field and row ID. Reconcile that row against the original bank or invoice record. For legitimate large amounts, stage the verified source decimals and use them directly for the affected rows in a reviewed migration.
+
+## Install and upgrade version 1.1.0
+
+Stop old jobs and back up the target database. On item 55 (both January 1 and January 2 migrations already applied), apply only the January 3 migration. On a starter database apply January 2 first as described above. Review role grants with the database owner. The migration needs schema ownership. The CLI needs the existing table locks, reads, pointer updates, sequence usage and journal writes. Give existing payment writers USAGE on assignment_revision so their inserts and pointer updates can fire the trigger. Operators also need permission to mark a decision corrected. Restrict direct modification of the journal, revision and hold columns to trusted roles.
+
+Use the PostgreSQL client environment for the intended host, port, user, credentials and database. From the extracted source directory:
+
+```sh
+psql -v ON_ERROR_STOP=1 -d "$PGDATABASE" -f migrations/20260103000000_match_decisions.sql
+npm ci --omit=dev
+npm start -- "$SIREN"
+```
+
+The install includes tsx, pg and the adjacent src/candidates.sql. The migration adds an assignment revision trigger, journal and automatic-matching hold, and refreshes planner statistics. Historical links retain their values and have no inferred decision entries. The sample command without arguments still selects 900997767. Use an explicit SIREN for operations.
+
+## Inspect and correct an automatic assignment
+
+The CLI prints its run UUID before starting. After a lost response, look up that UUID on the primary and reconcile the committed state before retrying. Successful zero-link runs have a header and no link entries. To inspect one run with psql:
+
+```sh
+psql -v ON_ERROR_STOP=1 -v run="$RUN_ID" -d "$PGDATABASE" <<'SQL'
+select r.*, l.transaction_id, l.previous_invoice_id, l.invoice_id, l.assignment_version,
+       l.reason, l.linked_at, l.corrected_at, l.corrected_by
+from match_run r left join match_link l on r.id=l.run_id
+where r.id=:'run' order by l.transaction_id;
+SQL
+npm start -- correct "$SIREN" "$RUN_ID" "$TRANSACTION_ID" "$INVOICE_ID"
+```
+
+Correction restores the previous pointer (automatic writes start from NULL) and pauses that payment for automatic matching. Manual reconciliation can still assign an invoice. The command checks both endpoints' current company, the recorded identities, invoice and assignment revision under the matcher locks. Every SQL assignment to matched_invoice_id, including setting the same value again, stamps a fresh revision. A human confirmation must issue that write to be visible. A repeated successful correction reports Already corrected and makes no write. The journal stores the correction time and database login. Use individual operator logins when individual attribution is required. Treat legacy links as manual review cases.
+
+## Writer wait limits on PostgreSQL 16
+
+```sh
+MATCH_LOCK_MS=2000 MATCH_STATEMENT_MS=5000 MATCH_IDLE_MS=3000 npm start -- "$SIREN"
+```
+
+These positive integer millisecond values are the local defaults for matching and correction. Each lock acquisition has a lock timeout. Each statement, including lock acquisition, candidate selection and writing, also has a statement timeout. Idle-in-transaction timeout releases locks if the client stops between statements, including while interpreting candidates. The code uses a fixed number of round trips with no per-link SQL loop. From the start of the first lock through commit there are at most seven statements and six idle gaps. With a responsive server, the conservative sum of those budgets is 53 seconds per invocation. A typical run ends sooner. This estimate covers one job; other queued jobs and independent blockers can extend a writer's wait. PostgreSQL cancellation, network I/O, commit durability, OS scheduling and backend cleanup depend on the host. This is neither a wall-clock watchdog for the process nor a production SLA.
+
+On timeout the CLI exits unsuccessfully and discards its connection. PostgreSQL rolls back uncommitted changes. Inspect the printed run ID before a fresh retry, especially after response loss during commit.

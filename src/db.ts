@@ -7,3 +7,6 @@ export const db = new Pool({
   password: process.env.PGPASSWORD ?? 'postgres',
   database: process.env.PGDATABASE ?? 'matching',
 });
+
+// pg removes failed idle clients from the pool and emits their errors here.
+db.on('error', error => console.error('Idle PostgreSQL connection failed', error.message));

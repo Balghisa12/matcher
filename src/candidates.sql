@@ -4,10 +4,11 @@ with bills as (
   from buying_invoice i
   where company_id = $1
 ), plausible as (
-  select t.id as transaction_id, i.id as invoice_id, t.label, t.reference,
-         t.remote_id, i.number, matching_text(i.supplier_name) as supplier_name, i.number_uses,
+  select t.id as transaction_id, i.id as invoice_id, t.matching_paused, t.label, t.reference,
+         t.remote_id, i.number, matching_supplier(i.supplier_name) as supplier_name, i.number_uses,
          i.invoice_status,
-         count(*) over (partition by t.id, matching_text(i.supplier_name)) as supplier_bill_count
+         array_agg(matching_supplier(i.supplier_name)) over (partition by t.id) as plausible_suppliers,
+         count(*) over (partition by t.id, matching_supplier(i.supplier_name)) as supplier_bill_count
   from transaction t
   join account a on a.id = t.account_id
   join bills i on i.company_id = a.company_id
@@ -28,7 +29,7 @@ with bills as (
   from pairs window payment as (partition by transaction_id)
 )
 select transaction_id, invoice_id, number as invoice_number, number_uses = 1 as unique_number,
-       (bill_count > 1 or supplier_bill_count > 1) as requires_reference, matching_text(label) as label,
+       (bill_count > 1 or supplier_bill_count > 1) as requires_reference, matching_supplier(label) as label,
        matching_text(reference) as reference, matching_text(remote_id) as remote_id,
-       supplier_name
-from choices where most_competing_payments = 1 and (bill_count = 1 or all_bills_numbered)
+       supplier_name, plausible_suppliers
+from choices where not matching_paused and most_competing_payments = 1 and (bill_count = 1 or all_bills_numbered)

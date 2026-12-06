@@ -13,6 +13,7 @@ async function reset() {
   await db.query('create schema public');
   await runSqlFiles(path.join(__dirname, '..', 'migrations'));
   await runSqlFiles(path.join(__dirname, '..', 'seeds'));
+  await db.query('analyze transaction, account, company, buying_invoice');
   await db.end();
 }
 
