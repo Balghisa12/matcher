@@ -1,49 +1,122 @@
-# Findings, ranked by accounting harm
+# Which invoice did this payment settle?
 
-1. An unconditional UPDATE can erase a person's reconciliation. The original CLI overwrote a manual invoice ID even after waiting for its row lock in the review's two-session experiment.
-2. Absolute amounts admit incoming receipts. Independent choices can allocate two full payments to one bill. Both occurred in controlled fixtures. The seed includes a second €360 OVH debit against an already claimed invoice.
-3. The score rewards a substring of either supplier or number, ignores remittance and always chooses a winner. Empty strings can beat meaningful evidence and ties depend on row order. BNK-2026-000054 names Onet F-2026-00033. A proposed ToPay filter removes that Paid bill and leaves La Poste at €82.94. This is a counterexample to trusting a unique eligible amount, not an observed La Poste assignment by the original job.
-4. Nullable evidence can throw or coerce missing VAT to zero. REAL can collapse distinct cents, and millisecond arithmetic across local and UTC midnights moved both calendar boundaries in the Paris review fixture.
-5. The original CLI swallowed a PostgreSQL write failure and exited successfully after committing part of its run. A retry counted existing links again.
-6. Interpolated SIREN lookup takes the first company on duplicate input. An orphaned bank account silently drops its transaction from the join.
-7. For the default company the repeated SELECTs return 1,200 × 35,017 = 42,020,400 invoice rows. This count describes database traffic, not elapsed time or matching accuracy.
+On 14 January, €29.99 leaves a company’s bank account. The bank labels the
+payment `PRLV SEPA SFR`. The company has two bills from SFR.
 
-## Decisions and limits
+| Invoice number | Amount | Due date | Status |
+| --- | ---: | --- | --- |
+| `SFR-0126` | €29.99 | 13 January | Paid |
+| `SFR-0226` | €29.99 | 12 February | ToPay |
 
-The forward migration installs decimal amounts and SQL dates. It assumes one EUR ledger and source amounts with at most two fraction digits. NULL VAT means unknown. Populated starter databases can upgrade in place. The migration rejects values outside the range where adjacent cents remain distinct in REAL, values that fail a cent round-trip, and invalid ISO dates. It reports the first affected row and rolls back. Recover suspect amounts from source. Historical REAL cannot establish whether the feed originally had sub-cent precision.
+If we look only at bills marked `ToPay`, February seems the obvious choice.
+Yet this debit could be the reason January is marked `Paid`. Assigning it to
+February would make one payment appear to account for two months.
 
-Booked and ToPay are provisional eligibility rules. Paid may be an invoice workflow state rather than proof of a bank settlement. Haz should confirm the lifecycle and the currency contract with product. The job preserves every existing pointer, including claims on deleted rows pending a reversal policy. Partial payments need a separate allocation amount and outstanding-balance model. There is no global unique invoice constraint.
+The matcher leaves the payment open. Give it the exact February invoice number
+and it links February once. Give it the January number and it leaves the payment
+open because that bill is already marked paid. All three outcomes come from the
+same test. [SFR example in the integration suite](src/cli.test.ts)
 
-With no invoice reference, exactly one eligible bill and one eligible payment must fit, and the complete supplier name must agree. Even with only one eligible target, another nondeleted bill of the same company and canonical supplier that fits the debit’s amount and due-date window requires an exact, unique invoice reference. Paid, Pending and previously claimed bills count toward this check. A trusted reference can choose between multiple numbered eligible bills for one debit. If *any* of its candidate bills also fits another debit, the job leaves that debit open. Removing an accepted debit therefore cannot resolve a rival's ambiguity on retry.
+## Where the starter could go wrong
 
-The bank fields and invoice numbers share PostgreSQL case folding and outer-whitespace removal. Punctuation and leading zeros remain significant. In this feed the remittance holds a whole identifier or a copy of the bank row's remote ID. For supplier comparison and rival grouping PostgreSQL also folds interior runs of POSIX whitespace to one space. Supplier digits and punctuation remain meaningful. The matcher checks complete merchant names known from nondeleted invoices of the same company before treating digit-bearing label tokens as an invoice number. A separate exact remittance must agree with the supplier and identify a unique eligible bill. Supported whole embedded numbers still resolve unambiguous labels. The journal distinguishes supplier-only, separate remittance and embedded-number decisions.
+These findings are ranked by their cost to the accounts. A missing link is
+visible to the person reconciling the books. An incorrect one can look finished.
 
-The matcher takes table locks before selection under READ COMMITTED. This includes ordinary manual writers that use no matcher-specific lock. A previously started writer finishes first. Once acquired, the locks stabilize account ownership, company lookup, invoices, claims and competing payments through the guarded update and commit. Jobs for different tenants also serialize and can delay ingestion. Measure contention before deployment. For greater concurrency, coordinate all claim writers on shared per-invoice and per-payment locks. Consider structured exception reporting for orphan accounts and abstentions. The seed contains no ground truth for measuring accuracy.
+1. **It could erase an accountant’s work.** In a test with two database
+   connections, a person selected an invoice while the matcher waited. When the
+   edit finished, the matcher replaced the person’s choice with its own.
+2. **It could link two bank entries to one bill.** The starter compared amounts
+   after dropping the sign. In one test it linked both a €29.99 debit and a
+   €29.99 incoming receipt to the same SFR bill. Two outgoing payments could
+   also claim the same bill because each was decided independently.
+3. **Part of a number could pass for the whole number.** The starter gave
+   `A-42` credit for appearing inside `A-420`. It ignored the bank’s separate
+   reference field. When two bills scored equally, the first row returned won.
+4. **Cents and calendar days could change the result.** The database’s old
+   number type could round two amounts a cent apart to the same value. Date
+   calculations crossed the wrong calendar boundary in Paris. Missing VAT could
+   be treated as zero, and one missing supplier name could skip a whole payment.
+5. **The reported total could hide a failure.** A write could fail after earlier
+   links had been saved, and the command still reported success. A rerun could
+   count old links again. Even an update that changed zero rows could count.
+6. **It could select the wrong company.** When two companies shared a
+   registration number, the starter used the first one returned. A payment with
+   a missing account silently disappeared from the search.
+7. **Every payment caused a fresh read of every company invoice.** As both lists
+   grew, database traffic grew with their product. On the sample, this meant
+   fetching the same 35,017 invoice rows 1,200 times.
 
-## Item 55 verification history
+The original matching loop is short enough to follow these decisions in order.
+[Starter implementation](https://github.com/Balghisa12/legalplace-matcher/blob/afc9c8bf757961a3ffe05bcedafc7f8a100f54ca/src/matcher.ts)
 
-The pre-change CLI failed both new integration regressions. It wrote three links twice, including a receipt and a replacement for a manual claim. In the lock-controlled overlap it overwrote manual invoice 12 with 11. The revised CLI preserved 12 and reported zero new links. The suite also audits committed updates across two waiting jobs and injects a PostgreSQL constraint failure before retrying.
+## How a payment moves through the revised matcher
 
-The suite passed 32 tests. On the January 14 SFR regression the previous solution wrote the February link. The revised CLI leaves the debit open without a reference or with the Paid January reference, and writes the February link once with SFR-0226. New CLI fixtures selected A-42 over A-420 once, kept A-420 unclaimed when A-42 was Paid, accepted case and outer-whitespace differences, and vetoed canonical number collisions. A populated-schema test rejected an unsafe amount and an impossible date, checked rollback, then verified decimal values, NULL VAT and the original manual invoice ID after upgrade.
+**Find the bills that fit.** The command selects exactly one company by its
+registration number. For each booked, unmatched debit, PostgreSQL compares the
+amount with the bill total including VAT, using exact decimals. The due date
+must fall between three calendar days before the payment and 30 days after it,
+including both endpoints. The migration rejects old values it cannot convert
+safely. [Money and date migration](migrations/20260102000000_matching_types.sql)
 
-On PostgreSQL 16.16, equivalent fresh sample resets produced 31 new links then zero with the previous solution and 29 then zero with the revised solution. The 29 transaction/invoice pairs and the prior manual link were identical. Only Atlassian BNK-2026-000368 and Bouygues BNK-2026-000804 stayed open.
+**Count the possible explanations.** Only an unclaimed `ToPay` bill can receive
+a new link. A paid, pending or already linked bill from the same supplier can
+still explain the debit. Two payable bills, or two plausible bills from the
+same supplier, require an exact, unique invoice number. If any candidate
+also fits another eligible debit, the matcher leaves the payment open. [Candidate query](src/candidates.sql)
 
-After ANALYZE and before matching, the actual candidate SELECT scanned buying_invoice once, returning 35,017 bills for the company. The amount/date join produced 2,754 plausible pairs across statuses. Eligibility and claim checks left 792 pairs, and the query sent 169 rows to TypeScript. EXPLAIN (ANALYZE, BUFFERS) reported 74.438 ms execution, 581 shared buffer hits and 889/891 temporary blocks read/written. Sorts for canonical number reuse and the gross-amount merge join spilled to disk. This timing covers server-side selection on the sample only.
+**Read the supplier’s whole name.** With one clear candidate and no invoice
+reference, the full supplier name can support a match. Extra spaces in a
+supplier name are harmless. Digits can be meaningful. An old bill from
+`Studio 54` helps the matcher recognize that merchant on a new payment and avoid
+reading `54` as an invoice from a different supplier called `Studio`. Invoice
+numbers themselves ignore case and outer spaces but keep punctuation, leading
+zeros and interior spacing. `A/0042` and `A/42` are distinct. [Text matching rules](src/evidence.ts)
 
-## Revision 1.1.0
+**Record what happened.** The matcher saves the invoice ID on the payment and
+logs the run, payment, invoice and reason together. The bill keeps its own
+workflow status. A failed write rolls back the run. An operator can undo a
+recorded link while it is still current. A later manual confirmation takes
+precedence, even if it chose the same invoice. A corrected payment stays on
+hold for review. [Correction procedure](README.md#inspect-and-correct-an-automatic-assignment)
 
-The archived matcher assigned Studio 54's debit to Studio and failed to count an otherwise equivalent Paid supplier with repeated interior spaces. Both failures reproduced through the public CLI. The revised matcher abstains on the ambiguous debit and selects Studio 54 once with its separate matching reference. Both insertion orders of the Paid/ToPay spacing fixture abstain until confirmed.
+## What the tests and sample show
 
-The runtime install now includes tsx. Each automatic write and its minimum decision history commit together. Correction validates the exact recorded decision and assignment revision and leaves the payment on hold. Ordinary manual reconfirmation of the same invoice invalidates the old revision. Local PostgreSQL tests covered a queued lock, a blocked write, a suspended client, another company's writer and fresh retries. The full sample retained all 30 archived pairs including manual OVH, and both unreferenced seed cases remained open. The revised sample candidate query returned 169 rows in one observed 66 ms execution.
+On the sample company, the starter returned **42,020,400 invoice rows** across
+its repeated reads. The revised candidate query returned **169 payment–invoice
+pairs**. A separate query returned **55 supplier names** from the company’s
+history. Each query scanned the invoice table once. The two new indexes support
+the log tables’ primary keys, `match_run(id)` and `match_link(run_id, transaction_id)`.
+The repeated reads disappeared because SQL now finds the candidates together.
 
-## Revision 1.1.1
+The starter had two tests for text trimming and date subtraction. Version
+1.1.1 has **14 text cases and 35 PostgreSQL integration cases** covering the
+command and migrations. On a fresh sample the first run made **29 new links**,
+preserved the existing manual link, and the next run made **zero**. That is a
+check on repeat runs. Measuring accuracy requires a sample in which an accountant
+has identified the correct invoice for each payment. [Run the checks](README.md#reproduce-the-solution)
 
-A January payment labelled SEPA Studio 54 was assigned to Studio's invoice 54 when Studio 54's only bill was already Paid and due in November. The prior candidate used the amount/date window for both target selection and supplier identity. Version 1.1.1 looks up distinct names from the company's nondeleted invoice history once per run. It considers complete merchant readings with supported payment prefixes, bank IDs and standalone reference tokens. A separate reference cannot redirect a literal known merchant to a different supplier. Historical names do not add payable targets or expand the set of competing bills.
+## What I would settle before deployment
 
-The public CLI now leaves that January payment and its journal empty of assignments. It still uses embedded number 54 when Studio is the only known reading, including when Studio 54 is known solely to another company. The full suite has 49 tests. On the full sample, candidate selection returned 169 rows and the separate identity lookup returned 55 canonical supplier names. Each query scanned the invoice table once.
+**Enforce the naming rule at import.** In a separate check, an invoice whose
+number contained only spaces still received a supplier-only match. Agree the
+permitted formats with the invoice source, flag invalid numbers on import, and
+keep those bills out of automatic matching. This is the first fix I would make.
 
-## Open accounting and operating decisions
+**Establish what the bank and invoice feeds guarantee.** An amount or a date in
+a bank label can itself look like an invoice number. A new merchant may be
+absent from invoice history. And if the January SFR bill arrives tomorrow, a
+decision made today can see only February. The earlier link stays in place.
+Accounting examples and the bank’s definition of its reference field would help
+decide when to wait.
 
-Three independent labelled scenarios still expose unsettled policy. A future recurring invoice can be chosen before the intended late invoice arrives. A date or amount in free text can exactly equal a unique invoice number. Confirm arrival guarantees and provider reference grammar with the accounting and feed owners. The seed cannot establish false-positive rates, acceptable operational latency, or approved aliases. Representative staging load, target permissions, backup restoration and review of proposed matches remain deployment decisions.
+**Define how a balance is settled.** Two €50 payments can settle a €100 bill.
+This version handles a single full-value payment in a EUR ledger. Supporting
+installments requires an amount allocated from each payment and a remaining
+balance. Accounting also needs to define when a refund or deleted payment
+releases a link and what marking a bill `Paid` guarantees.
 
-A merchant absent from the company’s nondeleted invoice history cannot be identified by this lookup. If the label can also mean a known supplier plus a valid invoice number, the existing embedded-reference policy can still assign it. Further discrimination would require provider evidence or an authoritative supplier identity source.
+Before enabling live writes, I would review proposed matches with accounting,
+rehearse the database upgrade and restore with the intended permissions, and
+measure waits while two companies import payments at once. The matcher locks
+shared tables. That measurement can also tell us whether an index on previously
+linked payments is worth its cost on each write. [Database wait limits](README.md#writer-wait-limits-on-postgresql-16)
