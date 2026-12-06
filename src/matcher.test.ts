@@ -1,12 +1,24 @@
-import { describe, expect, it } from "vitest";
-import { dayDiff, normalizeLabel } from "./matcher";
+import { expect, it } from 'vitest';
+import { corroboratesInvoice } from './evidence';
 
-describe("matcher", () => {
-  it("normalizes labels", () => {
-    expect(normalizeLabel(" SFR ")).toBe("sfr");
-  });
-
-  it("computes the difference in days", () => {
-    expect(dayDiff("2026-01-31", "2026-01-01")).toBe(30);
-  });
+it.each([
+  ['VIR SFR A-42', 'A-42', 'A-42', true],
+  ['SFR A-420', null, 'A-42', false],
+  ['SFR A-42', 'A-420', 'A-42', false],
+  ['SFR A/0042', null, 'A/0042', true],
+  ['SFR A/0042', null, 'A-0042', false],
+  ['SFR A/0042', null, 'A/42', false],
+  ['SFR A-42 A-43', null, 'A-42', false],
+  ['SFR', 'BNK-42', 'A-42', true],
+  ['SFR', 'BNK-43', 'A-42', false],
+  ['SFRI', null, 'A-42', false],
+  ['SFR SARL', null, 'A-42', false],
+  ['Other A-42', null, 'A-42', false],
+  [null, null, null, false],
+  ['   ', '', '', false],
+] as const)('checks %s with remittance %s against %s', (label, reference, invoice_number, expected) => {
+  expect(corroboratesInvoice({ label: label?.trim().toLowerCase() || null,
+    reference: reference?.trim().toLowerCase() || null,
+    invoice_number: invoice_number?.toLowerCase() || null, remote_id: 'bnk-42',
+    unique_number: true, requires_reference: false, supplier_name: 'sfr' })).toBe(expected);
 });
