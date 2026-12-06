@@ -81,14 +81,21 @@ docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d matching 
 
 With a local PostgreSQL client, use `psql -v ON_ERROR_STOP=1 -d "$PGDATABASE" -f migrations/20260102000000_matching_types.sql` against the intended database. The upgrade rewrites the money and date columns under table locks, so schedule it when writes can wait. NULLs and existing links survive. It accepts valid YYYY-MM-DD dates and assumes legacy money came from cent-valued inputs. Below 131,072 in absolute value, the nearest cent must round-trip to the original REAL. At larger magnitudes distinct cents can share a REAL. An invalid date or unsafe amount aborts all changes with the field and row ID. Reconcile that row against the original bank or invoice record. For legitimate large amounts, stage the verified source decimals and use them directly for the affected rows in a reviewed migration.
 
-## Install and upgrade version 1.1.1
+## Install the matcher
 
-Stop old jobs and back up the target database. If the January 1 and January 2 migrations are installed and the January 3 decision migration is pending, apply only January 3. A database already running 1.1.0 has all three migrations and needs only the new source and runtime install. On a starter database apply January 2 first as described above. Review role grants with the database owner. The migration needs schema ownership. The CLI needs the existing table locks, reads, pointer updates, sequence usage and journal writes. Give existing payment writers USAGE on assignment_revision so their inserts and pointer updates can fire the trigger. Operators also need permission to mark a decision corrected. Restrict direct modification of the journal, revision and hold columns to trusted roles.
+Stop existing matcher jobs and back up the target database. Apply any missing migrations in order, starting with the money and date migration described above and then the decision log migration below. If both are already in place, go straight to installing the runtime dependencies.
 
-Use the PostgreSQL client environment for the intended host, port, user, credentials and database. From the extracted source directory, run the psql command only if the January 3 migration is pending:
+Review role grants with the database owner. The migration needs schema ownership. The CLI needs the existing table locks, reads, pointer updates, sequence usage and journal writes. Give existing payment writers USAGE on assignment_revision so their inserts and pointer updates can fire the trigger. Operators also need permission to mark a decision corrected. Restrict direct modification of the journal, revision and hold columns to trusted roles.
+
+Set the PostgreSQL client environment for the intended host, port, user, credentials and database. From the checkout root, apply the decision log migration only if it is pending.
 
 ```sh
 psql -v ON_ERROR_STOP=1 -d "$PGDATABASE" -f migrations/20260103000000_match_decisions.sql
+```
+
+Once the database is ready, install the runtime dependencies and start the matcher for the company.
+
+```sh
 npm ci --omit=dev
 npm start -- "$SIREN"
 ```

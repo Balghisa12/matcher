@@ -88,8 +88,8 @@ history. Each query scanned the invoice table once. The two new indexes support
 the log tables’ primary keys, `match_run(id)` and `match_link(run_id, transaction_id)`.
 The repeated reads disappeared because SQL now finds the candidates together.
 
-The starter had two tests for text trimming and date subtraction. Version
-1.1.1 has **14 text cases and 35 PostgreSQL integration cases** covering the
+The starter had two tests for text trimming and date subtraction. The matcher
+now has **14 text cases and 35 PostgreSQL integration cases** covering the
 command and migrations. On a fresh sample the first run made **29 new links**,
 preserved the existing manual link, and the next run made **zero**. That is a
 check on repeat runs. Measuring accuracy requires a sample in which an accountant
@@ -110,7 +110,7 @@ Accounting examples and the bank’s definition of its reference field would hel
 decide when to wait.
 
 **Define how a balance is settled.** Two €50 payments can settle a €100 bill.
-This version handles a single full-value payment in a EUR ledger. Supporting
+The matcher handles a single full-value payment in a EUR ledger. Supporting
 installments requires an amount allocated from each payment and a remaining
 balance. Accounting also needs to define when a refund or deleted payment
 releases a link and what marking a bill `Paid` guarantees.
