@@ -23,7 +23,7 @@ The CLI tests check the saved assignments and the choices shown to the reviewer.
 
 ## Upgrade a populated database
 
-Back up the database, stop existing jobs and apply only missing migrations in this order. Both automatic matching and human review use the table created by the fourth migration. [Run the in-place upgrade](README.md#upgrade-an-existing-starter-database)
+Back up the database, stop existing jobs and apply only missing migrations in this order. Both automatic matching and human review use the table created by the fourth migration. [Run the in-place upgrade](USAGE.md#upgrade-an-existing-starter-database)
 
 | Order | Migration | When to apply |
 | --- | --- | --- |
@@ -58,7 +58,7 @@ When several bills fit, the matcher needs supplier evidence and an exact invoice
 
 **Check whose number is missing.** A candidate bill with a missing, empty or whitespace-only invoice number stays open. The command prints the bill’s internal database ID and `missing invoice number` for review. A blank payable bill still counts as a rival, so its presence cannot make another bill look like the only choice. A *payment* with an empty bank reference can still match a properly numbered bill on the full supplier name when there is one clear candidate. [Blank-number tests](src/cli-tests/automatic.test.ts#L15)
 
-**Save a link a person can trace.** The matcher puts the invoice ID on the payment. The invoice’s paid status is a separate field. In the same database transaction the matcher records the run, payment, invoice and reason in a journal. PostgreSQL saves both changes together or rolls them back. An operator can undo a specific automatic link while it is current. A later human choice takes precedence, even if it confirms the same invoice. After a correction the payment stays on hold for review. [Matching and correction](src/matcher.ts) · [How to inspect a run](README.md#inspect-and-correct-an-automatic-assignment)
+**Save a link a person can trace.** The matcher puts the invoice ID on the payment. The invoice’s paid status is a separate field. In the same database transaction the matcher records the run, payment, invoice and reason in a journal. PostgreSQL saves both changes together or rolls them back. An operator can undo a specific automatic link while it is current. A later human choice takes precedence, even if it confirms the same invoice. After a correction the payment stays on hold for review. [Matching and correction](src/matcher.ts) · [How to inspect a run](USAGE.md#inspect-and-correct-an-automatic-assignment)
 
 ## What changed underneath
 
@@ -68,7 +68,7 @@ An **index** helps the database find a row by a key. The four original tables ea
 
 On the fresh Atelier sample the candidate query returned **2,754 pairs**, including one invoice flagged for a blank number. A separate lookup returned 55 supplier names. Only 29 pairs became new links. [Original tables](migrations/20260101000000_initial_schema.sql) · [Candidate query](src/candidates.sql)
 
-The shipped command runs with only the packages it needs in production. For local practice, the reset script builds a disposable database from the migrations and the two-company sample. An existing database has its own upgrade procedure. [Sample data](seeds/seed.sql) · [Reset script](scripts/reset.ts) · [Install and upgrade](README.md#install-the-matcher)
+The shipped command runs with only the packages it needs in production. For local practice, the reset script builds a disposable database from the migrations and the two-company sample. An existing database has its own upgrade procedure. [Sample data](seeds/seed.sql) · [Reset script](scripts/reset.ts) · [Install and upgrade](USAGE.md#install-the-matcher)
 
 ## What we checked
 
@@ -92,7 +92,7 @@ Automatic assignments and corrections have their own journal. [Matching and corr
 
 **How should accounting handle returns and instalments?** A rejected €100 debit kept its bill even after the bank retried the payment. In another example, €50 intended as half of a €100 bill claimed a different €50 bill. The matcher currently handles one full payment for one bill. We need a rule for releasing a returned payment’s claim and a way to record how much of each bill has been paid. An operator also needs to see when a payment on hold, a deleted payment or a reused invoice number blocks a match.
 
-**What would make a rollout convincing?** I would first compare proposed links on a copy of the data with an accountant’s answers. Older links need their own review. One upgrade rehearsal preserved 508 links. Eight belonged to incoming credits, and 13 invoices appeared twice. A two-company test also showed a job delaying another company’s writer because it locks four shared tables. I would test narrower locks and rehearse the upgrade, restore and correction on the deployment host. The exercise is ready to run and explain. Those checks come before unattended writes to customer accounts. [Database wait limits](README.md#writer-wait-limits-on-postgresql-16)
+**What would make a rollout convincing?** I would first compare proposed links on a copy of the data with an accountant’s answers. Older links need their own review. One upgrade rehearsal preserved 508 links. Eight belonged to incoming credits, and 13 invoices appeared twice. A two-company test also showed a job delaying another company’s writer because it locks four shared tables. I would test narrower locks and rehearse the upgrade, restore and correction on the deployment host. The exercise is ready to run and explain. Those checks come before unattended writes to customer accounts. [Database wait limits](USAGE.md#writer-wait-limits-on-postgresql-16)
 
 ## Reviewing an uncertain payment
 
