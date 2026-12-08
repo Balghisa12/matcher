@@ -9,6 +9,10 @@ function describeBill(row: Assessed) {
 }
 
 function explainChoice(row: Assessed) {
+  if (row.reviewEvidence === 'shared_reference')
+    return 'Supplier, amount and dates fit. Multiple bills share this invoice number. Compare their due dates before choosing.';
+  if (row.reviewEvidence === 'opaque_reference')
+    return 'Supplier, amount and dates fit. The bank reference does not identify a known invoice.';
   if (Number(row.payments_per_bill) > 1)
     return 'Supplier, amount and dates fit. Other payments also fit this bill.';
   if (row.requires_reference && !row.reference)
@@ -25,7 +29,7 @@ function reviewGroups(rows: Assessed[]) {
   }
   return [...payments.values()].flatMap(group => {
     if (group.some(row => row.automatic)) return [];
-    const choices = group.filter(row => row.supplierFits && row.invoice_status === 'ToPay' && !row.claimed);
+    const choices = group.filter(row => row.reviewEvidence && row.invoice_status === 'ToPay' && !row.claimed);
     if (!choices.length) return [];
     const first = choices[0];
     const revision = createHash('sha256').update(JSON.stringify(group)).digest('hex');

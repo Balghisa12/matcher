@@ -671,3 +671,94 @@ it('declines confirmation on a payment placed on hold', async () => {
   expect(await list()).toEqual([]);
   expect(await writeCount()).toBe(0);
 });
+
+it.each([
+  { company: 71, reference: null, shared: false, embedded: false },
+  { company: 72, reference: 'COLLECTION-803', shared: false, embedded: false },
+  { company: 73, reference: 'SFR-103', shared: true, embedded: false },
+  { company: 74, reference: 'SFR-103', shared: true, embedded: true },
+])('reviews both monthly bills for SFR fixture $company', async ({company, reference, shared, embedded}) => {
+  const siren = String(900000000 + company);
+  await fixture.query('update company set id=$1,siren=$2',[id(company),siren]);
+  await fixture.query('update account set company_id=$1',[id(company)]);
+  await bill(11,29.99,shared ? reference : 'SFR-0126','SFR','2026-01-13');
+  await bill(12,29.99,shared ? reference : 'SFR-0226','SFR','2026-02-12');
+  await fixture.query('update buying_invoice set company_id=$1',[id(company)]);
+  await payment(21,-29.99,embedded ? 'PRLV SEPA SFR SFR-103' : 'PRLV SEPA SFR',reference);
+  await fixture.query("update transaction set remote_id='BANK-00021'");
+  expect((await run('UTC',siren)).stdout).toMatch(/Matched 0\b/);
+  const pending = await fixture.query("select invoice_id from invoice_suggestion where state='pending' order by invoice_id");
+  const groups: {payment:{reference:string | null}; revision:string;
+    choices:{invoice:string; id:string; number:string; explanation:string}[]}[] = JSON.parse(await review('review',siren));
+  expect.soft(pending.rows.map(r => r.invoice_id)).toEqual([id(11),id(12)]);
+  expect(groups.flatMap(g => g.choices.map(c => c.invoice))).toEqual([id(11),id(12)]);
+  const [group] = groups;
+  expect(group.payment.reference).toBe(reference);
+  const [january,february] = group.choices;
+  if (shared) {
+    expect(january.number).toBe(february.number);
+    expect(february.explanation).toMatch(/share|same invoice number/i);
+  } else if (reference) expect(february.explanation).toMatch(/does not identify|no known invoice/i);
+  expect((await run('UTC',siren)).stdout).toMatch(/Matched 0\b/);
+  expect(await writeCount()).toBe(0);
+  expect(await review('confirm',siren,february.id,group.revision)).toContain('Suggestion confirmed');
+  expect(await links()).toEqual([id(12)]);
+  expect(await review('confirm',siren,february.id,group.revision)).toContain('is confirmed');
+  expect((await run('UTC',siren)).stdout).toMatch(/Matched 0\b/);
+  expect(await writeCount()).toBe(1);
+  expect((await fixture.query('select * from match_link')).rows).toEqual([]);
+});
+
+it('requires a fresh review after the opaque reference changes', async () => {
+  await sfrReview();
+  const [before] = await list();
+  await fixture.query("update transaction set reference='COLLECTION-803'");
+  const choice = before.choices[1].id;
+  expect(await review('confirm','900997767',choice,before.revision)).toContain('Evidence changed');
+  const [after] = await list();
+  expect(after.choices[1].id).toBe(choice);
+  expect(await writeCount()).toBe(0);
+  expect(await review('confirm','900997767',choice,after.revision)).toContain('Suggestion confirmed');
+  expect(await links()).toEqual([id(12)]);
+});
+
+it.each(['Paid','claimed','foreign','outside date window'])('keeps a reference to a %s bill out of opaque-reference review', async kind => {
+  await sfrReview();
+  await bill(13,29.99,'COLLECTION-803','SFR');
+  if (kind === 'Paid') await fixture.query("update buying_invoice set invoice_status='Paid' where id=$1",[id(13)]);
+  if (kind === 'claimed') await payment(22,-29.99,'manual',null,13);
+  if (kind === 'foreign') {
+    await fixture.query("insert into company values ($1,'123456789','Other')",[id(3)]);
+    await fixture.query('update buying_invoice set company_id=$1 where id=$2',[id(3),id(13)]);
+  }
+  if (kind === 'outside date window') await fixture.query("update buying_invoice set due_date='2025-11-01' where id=$1",[id(13)]);
+  await fixture.query("update transaction set reference=' collection-803 ' where id=$1",[id(21)]);
+  expect((await run()).stdout).toMatch(/Matched 0\b/);
+  expect(await list()).toEqual([]);
+  expect(await writeCount()).toBe(0);
+});
+
+it('rejects a shared reference when the label also reads as another plausible merchant', async () => {
+  await bill(11,29.99,'54','Studio 54');
+  await bill(12,29.99,'54','Studio 54');
+  await bill(13,29.99,'54','Studio');
+  await payment(21,-29.99,'PRLV Studio 54','54');
+  expect((await run()).stdout).toMatch(/Matched 0\b/);
+  expect(await list()).toEqual([]);
+  expect(await writeCount()).toBe(0);
+});
+
+it('offers only a numbered available bill from the named supplier with an opaque reference', async () => {
+  await bill(11,29.99,'SFR-0126');
+  await bill(12,29.99,'SFR-0226');
+  await bill(13,29.99,' \u00a0');
+  await bill(14,29.99,'OTHER-1','Other');
+  await bill(15,29.99,'SFR-CLAIM');
+  await payment(22,-29.99,'manual',null,15);
+  await fixture.query("update buying_invoice set invoice_status='Paid' where id=$1",[id(11)]);
+  await payment(21,-29.99,'PRLV SEPA SFR','COLLECTION-803');
+  expect((await run()).stdout).toMatch(/Matched 0\b/);
+  const [group] = await list();
+  expect(group.choices.map((choice: {invoice:string}) => choice.invoice)).toEqual([id(12)]);
+  expect(await writeCount()).toBe(0);
+});

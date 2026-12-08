@@ -41,31 +41,54 @@ export function supplierReader(names: Iterable<string | null>) {
   };
 }
 
-export function matchReason(row: Evidence, read: ReturnType<typeof supplierReader>): string | null {
-  const number = row.invoice_number;
-  if (!number || !/[^\p{White_Space}\uFEFF]/u.test(number)) return null;
-  if (!row.label || !row.supplier_name || number === row.remote_id) return null;
-  const reference = row.reference === row.remote_id ? null : row.reference;
-  if (reference && (reference !== number || !row.unique_number)) return null;
+function validInvoiceNumber(value: string | null): value is string {
+  return !!value && /[^\p{White_Space}\uFEFF]/u.test(value);
+}
 
+function supplierEvidence(row: Evidence, read: ReturnType<typeof supplierReader>, number: string,
+  explicitNumber: boolean): 'supplier' | 'label_number' | null {
+  if (!row.label || !row.supplier_name) return null;
   const words = row.label.split(' ');
   const literal = read(words, row.remote_id);
-  const tokens = [...new Set(words.filter(word => /\d/u.test(word) && word !== row.remote_id))];
+  const uniqueReference = explicitNumber && row.unique_number;
+  const tokens = [...new Set(words.filter(word => word !== row.remote_id &&
+    (/\d/u.test(word) || (explicitNumber && word === number))))];
   if (literal.length) {
     if (literal.length !== 1 || literal[0] !== row.supplier_name) return null;
-    if (reference) return 'remittance';
-    if (row.requires_reference) return null;
-    // A historical name can veto misreading the merchant, but only an
-    // amount/date-plausible bill can compete with a literal supplier match.
-    const competing = tokens.some(token => read(words, row.remote_id, token).some(
+    // A known full merchant name takes precedence over a shortened reading.
+    const competing = !uniqueReference && tokens.some(token => read(words, row.remote_id, token).some(
       name => name !== row.supplier_name && row.plausible_suppliers?.includes(name)));
     return competing ? null : 'supplier';
   }
-  if (!row.unique_number || !words.includes(number) || (!reference && !tokens.includes(number))) return null;
+  if (!words.includes(number) || (!explicitNumber && !tokens.includes(number))) return null;
   const named = read(words, row.remote_id, number);
   if (named.length !== 1 || named[0] !== row.supplier_name) return null;
-  if (!reference && tokens.some(token => token !== number && read(words, row.remote_id, token).length)) return null;
-  return reference ? 'remittance' : 'label_number';
+  if (!uniqueReference && tokens.some(token => token !== number && read(words, row.remote_id, token).length)) return null;
+  return 'label_number';
+}
+
+export function matchReason(row: Evidence, read: ReturnType<typeof supplierReader>): string | null {
+  const number = row.invoice_number;
+  if (!validInvoiceNumber(number) || number === row.remote_id) return null;
+  const reference = row.reference === row.remote_id ? null : row.reference;
+  if (reference && (reference !== number || !row.unique_number)) return null;
+  const evidence = supplierEvidence(row, read, number, !!reference);
+  if (!evidence || (evidence === 'label_number' && !row.unique_number)) return null;
+  if (reference) return 'remittance';
+  if (evidence === 'supplier' && row.requires_reference) return null;
+  return evidence;
+}
+
+export function reviewEvidence(row: Evidence, read: ReturnType<typeof supplierReader>, knownReferences: Set<string>) {
+  const number = row.invoice_number;
+  if (!validInvoiceNumber(number) || number === row.remote_id) return null;
+  const reference = row.reference === row.remote_id ? null : row.reference;
+  const identifiesBill = reference === number;
+  if (reference && !identifiesBill && knownReferences.has(reference)) return null;
+  if (!supplierEvidence(row, read, number, identifiesBill)) return null;
+  if (identifiesBill && !row.unique_number) return 'shared_reference';
+  if (reference && !identifiesBill) return 'opaque_reference';
+  return 'supplier';
 }
 
 export function corroboratesInvoice(row: Evidence): boolean {
