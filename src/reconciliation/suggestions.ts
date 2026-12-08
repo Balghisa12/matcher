@@ -6,6 +6,7 @@ function describeBill(row: AssessedCandidate) {
     due: row.due_date, amount: row.total, status: row.invoice_status, claimed: row.claimed};
 }
 
+/** Describe the ambiguity for the reviewer, giving shared or unrecognized references precedence over competing payments. */
 function explainChoice(row: AssessedCandidate) {
   if (row.reviewEvidence === 'shared_reference')
     return 'Supplier, amount and dates fit. Multiple bills share this invoice number. Compare their due dates before choosing.';
@@ -18,6 +19,7 @@ function explainChoice(row: AssessedCandidate) {
   return 'Supplier, amount and dates fit. Competing records prevent an automatic assignment.';
 }
 
+/** Group ordered assessed pairs by payment. Return selectable bills, same-supplier context and a revision covering every rival for payments without an automatic winner. */
 export function reviewGroups(rows: AssessedCandidate[]) {
   const payments = new Map<string, AssessedCandidate[]>();
   for (const row of rows) {

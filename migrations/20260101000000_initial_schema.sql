@@ -1,3 +1,4 @@
+-- Build the starter tables in an empty schema. A payment records its assignment in matched_invoice_id.
 create table company (
   id uuid primary key,
   siren varchar(9),

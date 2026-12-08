@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { expect, it } from 'vitest';
-import { bill, database, fixture, id, links, payment, writeCount } from './database';
+import { bill, database, fixture, id, links, payment, writeCount } from '../database/fixture';
 
 const siren = '900997767';
 function cli(cwd: string, ...args: string[]) {

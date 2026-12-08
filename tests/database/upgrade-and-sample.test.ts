@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { Client } from 'pg';
 import { expect, it } from 'vitest';
-import { database, connection, fixture, id, run } from './database';
+import { database, connection, fixture, id, run } from './fixture';
 
 it('upgrades a populated starter schema atomically and preserves a manual claim', async () => {
   const legacy = new Client({ ...connection, database });
@@ -47,5 +47,5 @@ it('reproduces the published sample assignments and automatic journal for both c
     l.invoice_id,l.reason,l.previous_invoice_id,l.corrected_at from match_link l
     join match_run r on r.id=l.run_id order by 1,2`});
   expect([...links.rows,...journal.rows].map(row => row.join('|')).join('\n')+'\n')
-    .toBe(readFileSync('src/fixtures/sample-assignments.txt','utf8'));
+    .toBe(readFileSync('tests/database/sample-assignments.txt','utf8'));
 }, 15000);

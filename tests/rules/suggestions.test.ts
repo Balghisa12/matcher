@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
-import { assessCandidate, type Candidate } from './candidate';
-import { supplierReader } from './evidence';
-import { reviewGroups } from './suggestions';
+import { assessCandidate, type Candidate } from '../../src/reconciliation/candidate';
+import { supplierReader } from '../../src/reconciliation/evidence';
+import { reviewGroups } from '../../src/reconciliation/suggestions';
 
 it('offers the available SFR bill and explains why its paid rival matters', () => {
   const february: Candidate = {

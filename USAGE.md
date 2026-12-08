@@ -52,7 +52,7 @@ The starter scored invoices by timing and text and could pick a bill on date alo
 
 An unclaimed bill marked `ToPay` can receive the link. A paid, pending or already claimed bill can still explain the debit and make another bill ambiguous.
 
-When two bills from the same supplier fit, an automatic match requires an exact invoice number that occurs once for the company. The CLI flags a payable candidate with a missing or whitespace-only invoice number by printing its ID and `missing invoice number`. An empty bank reference can still allow a match when the supplier name and other evidence identify one numbered bill. [Candidate query](src/candidates.sql) · [Supplier and invoice-number rules](src/reconciliation/evidence.ts)
+When two bills from the same supplier fit, an automatic match requires an exact invoice number that occurs once for the company. The CLI flags a payable candidate with a missing or whitespace-only invoice number by printing its ID and `missing invoice number`. An empty bank reference can still allow a match when the supplier name and other evidence identify one numbered bill. [Candidate query](src/postgres/payment-candidates.sql) · [Supplier and invoice-number rules](src/reconciliation/evidence.ts)
 
 ## Run the tests
 
@@ -63,7 +63,7 @@ npm test
 ./node_modules/.bin/tsc --noEmit
 ```
 
-The 83 cases cover the matching rules, human decisions, manual corrections, concurrent edits and upgrades. The sample regression compares the exact saved payment and invoice IDs and the reasons for automatic links. To check a pending suggestion across two builds, set `MATCHER_BASE_CHECKOUT` to the absolute path of a separately installed older checkout before running the suite. [Command tests](src/cli-tests) · [Expected sample records](src/fixtures/sample-assignments.txt)
+The 83 cases cover the matching rules, human decisions, manual corrections, concurrent edits and upgrades. The sample regression compares the exact saved payment and invoice IDs and the reasons for automatic links. To check a pending suggestion across two builds, set `MATCHER_BASE_CHECKOUT` to the absolute path of a separately installed older checkout before running the suite. [Command tests](tests/commands) · [Expected sample records](tests/database/sample-assignments.txt)
 
 ## Upgrade an existing starter database
 
@@ -111,7 +111,7 @@ A successful correction records who undid the link and puts the payment on hold 
 
 ## Writer wait limits on PostgreSQL 16
 
-Matching and review lock four tables shared by all companies. A writer for another company can wait while a decision completes. The defaults are `MATCH_LOCK_MS=2000` for each lock, `MATCH_STATEMENT_MS=5000` for each statement and `MATCH_IDLE_MS=3000` for an idle transaction. Each setting takes a positive number of milliseconds. PostgreSQL rolls back uncommitted changes when the connection ends. [Transaction and timeout handling](src/company.ts)
+Matching and review lock four tables shared by all companies. A writer for another company can wait while a decision completes. The defaults are `MATCH_LOCK_MS=2000` for each lock, `MATCH_STATEMENT_MS=5000` for each statement and `MATCH_IDLE_MS=3000` for an idle transaction. Each setting takes a positive number of milliseconds. PostgreSQL rolls back uncommitted changes when the connection ends. [Transaction and timeout handling](src/postgres/company-transaction.ts)
 
 <details>
 <summary>Inspect the sample query plan</summary>
@@ -121,7 +121,7 @@ On a fresh disposable sample, run this from the checkout root before the first m
 ```sh
 {
   printf '%s\n' 'ANALYZE;' 'PREPARE sample_candidates(uuid) AS'
-  cat src/candidates.sql
+  cat src/postgres/payment-candidates.sql
   printf '%s\n' ';' "EXPLAIN (ANALYZE, BUFFERS) EXECUTE sample_candidates('c0000000-0000-4000-8000-00000000000a');"
 } | docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d "$PGDATABASE"
 ```
@@ -132,9 +132,9 @@ On a fresh disposable sample, run this from the checkout root before the first m
 
 | To follow a payment | Start here |
 | --- | --- |
-| See which command runs and which company it selects | [CLI entry point](main.ts) · [Company lookup](src/company.ts) |
-| Follow candidate bills from PostgreSQL into the rules | [Candidate loader](src/candidates.ts) · [Candidate assessment](src/reconciliation/candidate.ts) |
-| See what makes a suggestion and how a person’s choice is saved | [Choice rules](src/reconciliation/suggestions.ts) · [Review and confirmation](src/review.ts) |
-| Trace an automatic assignment or its correction | [Matching and correction](src/matcher.ts) |
+| See which command runs and which company it selects | [CLI entry point](main.ts) · [Company lookup](src/postgres/company-transaction.ts) |
+| Follow candidate bills from PostgreSQL into the rules | [Candidate loader](src/postgres/load-candidates.ts) · [Candidate assessment](src/reconciliation/candidate.ts) |
+| See what makes a suggestion and how a person’s choice is saved | [Choice rules](src/reconciliation/suggestions.ts) · [Review and confirmation](src/commands/review-suggestions.ts) |
+| Trace an automatic assignment or its correction | [Match payments](src/commands/match-payments.ts) · [Correct an assignment](src/commands/correct-assignment.ts) |
 
 The findings explain why the database types and indexes matter and which accounting decisions remain open for late bills, returned debits and instalments. [Database changes](FINDINGS.md#what-changed-underneath) · [Open decisions](FINDINGS.md#what-i-would-settle-before-live-use) · [Original exercise brief](https://github.com/Balghisa12/matcher/blob/afc9c8bf757961a3ffe05bcedafc7f8a100f54ca/README.md)

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { corroboratesInvoice } from './evidence';
+import { corroboratesInvoice } from '../../src/reconciliation/evidence';
 
 it.each([
   ['VIR SFR A-42', 'A-42', 'A-42', true],

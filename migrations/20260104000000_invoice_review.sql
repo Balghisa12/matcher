@@ -1,3 +1,4 @@
+-- Store one durable review choice per company, payment and invoice, with the evidence revision and human decision.
 create table invoice_suggestion (
   id uuid primary key default gen_random_uuid(),
   company_id uuid not null,
