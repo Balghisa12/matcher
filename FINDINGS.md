@@ -1,121 +1,85 @@
-# Which invoice did this payment settle?
+# Which bill did the €29.99 pay?
 
-On 14 January, €29.99 leaves a company’s bank account. The bank labels the
-payment `PRLV SEPA SFR`. The company has two bills from SFR.
+On 14 January, a company sees `PRLV SEPA SFR` on its bank statement. €29.99 has left its account. Its bills arrive separately, by upload or email. **Matching** means recording which bill that payment settled. The bank has already moved the money.
 
-| Invoice number | Amount | Due date | Status |
-| --- | ---: | --- | --- |
-| `SFR-0126` | €29.99 | 13 January | Paid |
-| `SFR-0226` | €29.99 | 12 February | ToPay |
+The company has two bills from SFR for exactly €29.99.
 
-If we look only at bills marked `ToPay`, February seems the obvious choice.
-Yet this debit could be the reason January is marked `Paid`. Assigning it to
-February would make one payment appear to account for two months.
+| Invoice number | Due date | What the accounts say |
+| --- | --- | --- |
+| `SFR-0126` | 13 January | Already paid |
+| `SFR-0226` | 12 February | Still to pay |
 
-The matcher leaves the payment open. Give it the exact February invoice number
-and it links February once. Give it the January number and it leaves the payment
-open because that bill is already marked paid. All three outcomes come from the
-same test. [SFR example in the integration suite](src/cli.test.ts)
+February looks tempting. But this debit could be *why January is already marked paid*. The bank named the supplier and gave no clue about the month. Assigning it to February would make the books look settled and hide the mistake.
 
-## Where the starter could go wrong
+We made this a test. With the label alone, the payment stays open. Put `SFR-0126` in the bank’s reference field and it stays open because January is already paid. Put `SFR-0226` there and the matcher links February exactly once. [Follow the SFR case in the command tests](src/cli.test.ts#L287)
 
-These findings are ranked by their cost to the accounts. A missing link is
-visible to the person reconciling the books. An incorrect one can look finished.
+## Where the first matcher went wrong
 
-1. **It could erase an accountant’s work.** In a test with two database
-   connections, a person selected an invoice while the matcher waited. When the
-   edit finished, the matcher replaced the person’s choice with its own.
-2. **It could link two bank entries to one bill.** The starter compared amounts
-   after dropping the sign. In one test it linked both a €29.99 debit and a
-   €29.99 incoming receipt to the same SFR bill. Two outgoing payments could
-   also claim the same bill because each was decided independently.
-3. **Part of a number could pass for the whole number.** The starter gave
-   `A-42` credit for appearing inside `A-420`. It ignored the bank’s separate
-   reference field. When two bills scored equally, the first row returned won.
-4. **Cents and calendar days could change the result.** The database’s old
-   number type could round two amounts a cent apart to the same value. Date
-   calculations crossed the wrong calendar boundary in Paris. Missing VAT could
-   be treated as zero, and one missing supplier name could skip a whole payment.
-5. **The reported total could hide a failure.** A write could fail after earlier
-   links had been saved, and the command still reported success. A rerun could
-   count old links again. Even an update that changed zero rows could count.
-6. **It could select the wrong company.** When two companies shared a
-   registration number, the starter used the first one returned. A payment with
-   a missing account silently disappeared from the search.
-7. **Every payment caused a fresh read of every company invoice.** As both lists
-   grew, database traffic grew with their product. On the sample, this meant
-   fetching the same 35,017 invoice rows 1,200 times.
+The starter filtered bills by amount and date, then scored them for timing and familiar text. A bill could win on date alone. We ranked these findings by the harm they could cause to the accounts. [Original implementation](https://github.com/Balghisa12/matcher/blob/afc9c8bf757961a3ffe05bcedafc7f8a100f54ca/src/matcher.ts)
 
-The original matching loop is short enough to follow these decisions in order.
-[Starter implementation](https://github.com/Balghisa12/legalplace-matcher/blob/afc9c8bf757961a3ffe05bcedafc7f8a100f54ca/src/matcher.ts)
+1. **It could erase an accountant’s work.** A person chose an invoice while the job was running. The job then saved its earlier choice over theirs.
+2. **It could use one bill twice.** It dropped the sign from the bank amount. A €29.99 debit and a €29.99 incoming receipt both claimed the SFR bill in a test. Two outgoing payments could also claim it.
+3. **Part of a number could pass for the whole number.** `A-42` matched inside `A-420`. The bank’s separate reference field was ignored. On a tie, the first row returned by the database won.
+4. **A cent or a day could change the winner.** The old amount type could round distinct cent values to the same number. Missing tax could count as zero. Measuring days as elapsed hours moved a cutoff date in Paris.
+5. **The reported total could hide unfinished work.** A failure halfway through left earlier links in place. A later run could count them again. An operator could not tell what had actually changed.
+6. **A company lookup could pick the wrong books.** If two companies shared a registration number, the starter used the first. A payment with a missing account could disappear from the search.
+7. **It fetched every invoice for every bank entry.** For the sample company, 35,017 invoice rows fetched 1,200 times meant **42,020,400 rows** sent from PostgreSQL to the program.
 
-## How a payment moves through the revised matcher
+## How a payment gets a decision today
 
-**Find the bills that fit.** The command selects exactly one company by its
-registration number. For each booked, unmatched debit, PostgreSQL compares the
-amount with the bill total including VAT, using exact decimals. The due date
-must fall between three calendar days before the payment and 30 days after it,
-including both endpoints. The migration rejects old values it cannot convert
-safely. [Money and date migration](migrations/20260102000000_matching_types.sql)
+**Start with one company.** The command takes its nine-digit French registration number, called a SIREN, and requires exactly one company to match. It looks for booked debits, meaning money recorded as leaving that company’s accounts. Only an open, unassigned payment can receive a new link. [Command entry point](main.ts) · [Database connection](src/db.ts)
 
-**Count the possible explanations.** Only an unclaimed `ToPay` bill can receive
-a new link. A paid, pending or already linked bill from the same supplier can
-still explain the debit. Two payable bills, or two plausible bills from the
-same supplier, require an exact, unique invoice number. If any candidate
-also fits another eligible debit, the matcher leaves the payment open. [Candidate query](src/candidates.sql)
+**Find the bills that fit.** SQL is the language the program uses to ask PostgreSQL which bills could explain the debit. Each possible bill is a candidate. Its total including tax must equal the debit, down to the cent. The due date can fall from three calendar days before the payment to 30 days after it, including both ends. Both SFR bills fit. Only an unclaimed bill marked `ToPay` can receive the link. Paid, pending and already claimed bills from the same supplier still count when judging whether the payment is ambiguous. If another payment could claim the same candidate bill, the job leaves the decision open. [Candidate query](src/candidates.sql)
 
-**Read the supplier’s whole name.** With one clear numbered candidate and no bank
-reference, the full supplier name can support a match. Extra spaces in a
-supplier name are harmless. Digits can be meaningful. An old bill from
-`Studio 54` helps the matcher recognize that merchant on a new payment and avoid
-reading `54` as an invoice from a different supplier called `Studio`. Invoice
-numbers themselves ignore case and outer spaces but keep punctuation, leading
-zeros and interior spacing. `A/0042` and `A/42` are distinct. [Text matching rules](src/evidence.ts)
+**Read the whole name and number.** In `SEPA Studio 54`, the digits belong to a possible supplier name. An older bill from `Studio 54` helps prevent a link to a supplier called `Studio` whose invoice number is `54`. Supplier names tolerate extra spaces. Invoice numbers ignore case and outer spaces but keep punctuation, leading zeros and interior spaces.
 
-**Record what happened.** The matcher saves the invoice ID on the payment and
-logs the run, payment, invoice and reason together. The bill keeps its own
-workflow status. A failed write rolls back the run. An operator can undo a
-recorded link while it is still current. A later manual confirmation takes
-precedence, even if it chose the same invoice. A corrected payment stays on
-hold for review. [Correction procedure](README.md#inspect-and-correct-an-automatic-assignment)
+When several bills fit, the matcher needs supplier evidence and an exact invoice number that occurs once for the company. That number can appear in the bank’s reference field or as a separate number in the label. The bank’s own tracking ID identifies the payment and is excluded as invoice evidence. [Text matching rules](src/evidence.ts)
 
-## What the tests and sample show
+**Check whose number is missing.** A candidate bill with a missing, empty or whitespace-only invoice number stays open. The command prints the bill’s internal database ID and `missing invoice number` for review. A blank payable bill still counts as a rival, so its presence cannot make another bill look like the only choice. A *payment* with an empty bank reference can still match a properly numbered bill on the full supplier name when there is one clear candidate. [Blank-number tests](src/cli.test.ts#L71)
 
-On the sample company, the starter returned **42,020,400 invoice rows** across
-its repeated reads. The revised candidate query returned **169 payment–invoice
-pairs**. A separate query returned **55 supplier names** from the company’s
-history. Each query scanned the invoice table once. The two new indexes support
-the log tables’ primary keys, `match_run(id)` and `match_link(run_id, transaction_id)`.
-The repeated reads disappeared because SQL now finds the candidates together.
+**Save a link a person can trace.** The matcher puts the invoice ID on the payment. The invoice’s paid status is a separate field. In the same database transaction the matcher records the run, payment, invoice and reason in a journal. PostgreSQL saves both changes together or rolls them back. An operator can undo a specific automatic link while it is current. A later human choice takes precedence, even if it confirms the same invoice. After a correction the payment stays on hold for review. [Matching and correction](src/matcher.ts) · [How to inspect a run](README.md#inspect-and-correct-an-automatic-assignment)
 
-The suite tests text matching directly and exercises the CLI, saved assignments,
-journal entries and migrations against PostgreSQL. On a fresh sample the first run made **29 new links**,
-preserved the existing manual link, and the next run made **zero**. That is a
-check on repeat runs. Measuring accuracy requires a sample in which an accountant
-has identified the correct invoice for each payment. [Run the checks](README.md#reproduce-the-solution)
+## What changed underneath
 
-## What I would settle before deployment
+A **migration** updates a database that already contains records. We moved money to `numeric(18,2)` for exact cents and due dates to `date` for calendar days. If the migration cannot recover the cents or read a valid date, it stops and identifies the row. Another migration adds the decision journal and tracks later edits to a payment’s link. [Money and date migration](migrations/20260102000000_matching_types.sql) · [Journal migration](migrations/20260103000000_match_decisions.sql)
 
-**Enforce the naming rule at import.** The matcher now leaves bills with absent or whitespace-only
-numbers open and reports their IDs for review. A malformed payable rival still blocks
-a choice between bills. Agree the permitted formats with the invoice source so it
-can flag these bills on import as well.
+An **index** helps the database find a row by a key. The four original tables each had a primary-key index. The two journal tables added two more. All six support primary keys. An extra index for searches by company or amount is still an option to measure on a larger dataset. The reduction in repeated reads came from finding possible pairs in one query.
 
-**Establish what the bank and invoice feeds guarantee.** An amount or a date in
-a bank label can itself look like an invoice number. A new merchant may be
-absent from invoice history. And if the January SFR bill arrives tomorrow, a
-decision made today can see only February. The earlier link stays in place.
-Accounting examples and the bank’s definition of its reference field would help
-decide when to wait.
+On the fresh sample it returned **170 pairs**, including one invoice flagged for a blank number. A separate lookup returned 55 supplier names. Only 29 pairs became new links. [Original tables](migrations/20260101000000_initial_schema.sql) · [Candidate query](src/candidates.sql)
 
-**Define how a balance is settled.** Two €50 payments can settle a €100 bill.
-The matcher handles a single full-value payment in a EUR ledger. Supporting
-installments requires an amount allocated from each payment and a remaining
-balance. Accounting also needs to define when a refund or deleted payment
-releases a link and what marking a bill `Paid` guarantees.
+The shipped command runs with only the packages it needs in production. For local practice, the reset script builds a disposable database from the migrations and the two-company sample. An existing database has its own upgrade procedure. [Sample data](seeds/seed.sql) · [Reset script](scripts/reset.ts) · [Install and upgrade](README.md#install-the-matcher)
 
-Before enabling live writes, I would review proposed matches with accounting,
-rehearse the database upgrade and restore with the intended permissions, and
-measure waits while two companies import payments at once. The matcher locks
-shared tables. That measurement can also tell us whether an index on previously
-linked payments is worth its cost on each write. [Database wait limits](README.md#writer-wait-limits-on-postgresql-16)
+## What we checked
+
+The starter had two tests for trimming text and subtracting dates. The current suite passed **60 tests** on disposable PostgreSQL, alongside strict TypeScript checking.
+
+- **15 text tests** check how the matcher reads supplier names, whole invoice numbers and conflicting references. [Text tests](src/matcher.test.ts)
+- **45 command and database tests** check the invoice ID actually saved, the journal, competing bills, cents and dates, upgrades, and a human editing a link while a job runs. Before the blank-number fix, all six invalid invoices in one example received links. Replaying it now flags all six and links only the correctly numbered invoice. [Command tests](src/cli.test.ts)
+
+On the supplied sample the first run added **29 new links** and preserved the existing manual OVH link. The second added **zero**.
+
+Across the four TypeScript files used by the running command, the tests executed 96 of 102 lines and 93 of 111 branches (the different paths through a decision). We checked SQL and migrations through their effects in PostgreSQL. Measuring real accounting accuracy needs payments whose correct invoices an accountant has identified. [Reproduce the sample and tests](README.md#reproduce-the-solution)
+
+## Is the code easy to change?
+
+**I would keep this structure for the exercise.** Start at `main.ts`. Inside a run, `src/candidates.sql` finds possible bills, `src/evidence.ts` interprets the bank’s words, and `src/matcher.ts` saves or corrects the link. You can try the `Studio 54` text rule without opening a database connection. The hardest part to maintain is the agreement between those first two jobs.
+
+The five SOLID principles are useful here as questions about what it costs to change a rule.
+
+| Design question | What we found |
+| --- | --- |
+| **Single responsibility.** Does each part have one clear job? | `candidates.sql` finds possible pairs and `matchReason` judges the text. `runAutoMatching` carries more responsibility. It loads candidates, prints warnings and saves links. |
+| **Open/closed.** How much existing code changes for a new rule? | The blank-number fix touched both SQL and TypeScript. An invisible next-line character initially slipped through. The same examples need to exercise both checks. |
+| **Liskov substitution.** Can one implementation stand in for another? | There is a single matcher and a single storage implementation. Substitution has little bearing on this design. |
+| **Interface segregation.** Can callers ask for just what they need? | `runAutoMatching` starts a company run. `correctLink` takes the specific run, payment and invoice to undo. Callers use either operation independently. |
+| **Dependency inversion.** What does a decision depend on? | `matchReason` takes plain values and a supplier lookup. It can run in memory. The save path uses PostgreSQL directly for locks and rollback. |
+
+Two cleanups would make the code easier for the next reader. Rename `requires_reference` to say it means “needs invoice-number evidence.” Its present name suggests the bank’s separate reference field is mandatory. Then group the long command test file by matching, corrections, upgrades and concurrent edits. Keep the historical `Studio 54` case in those command tests. The small text-test helper can see fewer suppliers than the real command. [Decision function](src/evidence.ts#L44) · [SQL flags](src/candidates.sql) · [Command tests](src/cli.test.ts)
+
+## What I would settle before live use
+
+**When is the invoice list complete?** In a four-month example, bills fell due on the 10th and payments arrived on the 14th. The three-day lookback hid each month’s own bill. January’s payment linked to February, February’s to March, and March’s to April. I would ask the invoice provider how we know the month’s bills are complete, which invoice-number formats it guarantees, and what its “paid” status means. I would ask the bank which fields identify an invoice. A year in a label can look exactly like an invoice number.
+
+**How should accounting handle returns and instalments?** A rejected €100 debit kept its bill even after the bank retried the payment. In another example, €50 intended as half of a €100 bill claimed a different €50 bill. The matcher currently handles one full payment for one bill. We need a rule for releasing a returned payment’s claim and a way to record how much of each bill has been paid. An operator also needs to see when a payment on hold, a deleted payment or a reused invoice number blocks a match.
+
+**What would make a rollout convincing?** I would first compare proposed links on a copy of the data with an accountant’s answers. Older links need their own review. One upgrade rehearsal preserved 508 links. Eight belonged to incoming credits, and 13 invoices appeared twice. A two-company test also showed a job delaying another company’s writer because it locks four shared tables. I would test narrower locks and rehearse the upgrade, restore and correction on the deployment host. The exercise is ready to run and explain. Those checks come before unattended writes to customer accounts. [Database wait limits](README.md#writer-wait-limits-on-postgresql-16)
