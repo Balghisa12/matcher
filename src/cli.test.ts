@@ -70,7 +70,7 @@ it('links only the eligible debit and performs no repeat writes', async () => {
 
 it.each([
   ['missing', null], ['empty', ''], ['spaces', '   '], ['tabs and newline', '\t\n'],
-  ['nonbreaking space', '\u00a0'], ['mixed whitespace', ' \u00a0\t'],
+  ['next line', '\u0085'], ['byte-order mark', '\ufeff'], ['nonbreaking space', '\u00a0'], ['mixed whitespace', ' \u00a0\t'],
 ])('leaves a bill with a %s invoice number for review', async (_, number) => {
   await bill(11,10,number); await payment(21,-10);
   await bill(12,20,'INV  42'); await payment(22,-20);
@@ -84,8 +84,8 @@ it.each([
     .toEqual([{transaction_id:id(22), invoice_id:id(12)}]);
 });
 
-it('keeps a blank-number rival in the contest for a referenced payment', async () => {
-  await bill(11,10,'INV-42'); await bill(12,10,'\u00a0');
+it.each(['\u00a0', '\u0085'])('keeps a blank-number rival in the contest for a referenced payment (%#)', async number => {
+  await bill(11,10,'INV-42'); await bill(12,10,number);
   await payment(21,-10,'SFR INV-42','INV-42');
   const result = await run();
   expect.soft(result.stdout).toMatch(/Matched 0\b/);

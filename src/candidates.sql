@@ -1,7 +1,7 @@
 with bills as (
   select i.*,
-         -- POSIX space classification can exclude nonbreaking spaces under the database locale.
-         case when invoice_number collate "C" ~ U&'[^[:space:]\00A0\1680\2000-\200A\2028\2029\202F\205F\3000\FEFF]'
+         -- Unicode White_Space plus the byte-order mark, independent of the database locale.
+         case when invoice_number collate "C" ~ U&'[^[:space:]\0085\00A0\1680\2000-\200A\2028\2029\202F\205F\3000\FEFF]'
               then matching_text(invoice_number) end as number,
          count(*) over (partition by matching_text(invoice_number)) as number_uses
   from buying_invoice i

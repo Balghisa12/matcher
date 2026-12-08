@@ -43,7 +43,8 @@ export function supplierReader(names: Iterable<string | null>) {
 
 export function matchReason(row: Evidence, read: ReturnType<typeof supplierReader>): string | null {
   const number = row.invoice_number;
-  if (!number?.trim() || !row.label || !row.supplier_name || number === row.remote_id) return null;
+  if (!number || !/[^\p{White_Space}\uFEFF]/u.test(number)) return null;
+  if (!row.label || !row.supplier_name || number === row.remote_id) return null;
   const reference = row.reference === row.remote_id ? null : row.reference;
   if (reference && (reference !== number || !row.unique_number)) return null;
 

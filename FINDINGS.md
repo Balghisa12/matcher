@@ -88,9 +88,8 @@ history. Each query scanned the invoice table once. The two new indexes support
 the log tables’ primary keys, `match_run(id)` and `match_link(run_id, transaction_id)`.
 The repeated reads disappeared because SQL now finds the candidates together.
 
-The starter had two tests for text trimming and date subtraction. The matcher
-now has **14 text cases and 35 PostgreSQL integration cases** covering the
-command and migrations. On a fresh sample the first run made **29 new links**,
+The suite tests text matching directly and exercises the CLI, saved assignments,
+journal entries and migrations against PostgreSQL. On a fresh sample the first run made **29 new links**,
 preserved the existing manual link, and the next run made **zero**. That is a
 check on repeat runs. Measuring accuracy requires a sample in which an accountant
 has identified the correct invoice for each payment. [Run the checks](README.md#reproduce-the-solution)

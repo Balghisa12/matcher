@@ -16,6 +16,7 @@ it.each([
   ['Other A-42', null, 'A-42', false],
   [null, null, null, false],
   ['   ', '', '', false],
+  ['SFR', null, '\u0085', false],
 ] as const)('checks %s with remittance %s against %s', (label, reference, invoice_number, expected) => {
   expect(corroboratesInvoice({ label: label?.trim().toLowerCase() || null,
     reference: reference?.trim().toLowerCase() || null,
