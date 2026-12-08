@@ -21,6 +21,66 @@ A **suggestion** is a bill the reviewer can choose. An **assignment** is the lin
 
 The CLI tests check the saved assignments and the choices shown to the reviewer. [Automatic assignments](src/cli-tests/automatic.test.ts#L149) · [Paid January context](src/cli-tests/human-review.test.ts#L26) · [Review with a reference to a paid bill](src/cli-tests/human-review.test.ts#L172)
 
+## From bank payment to invoice
+
+The **label** is the description on the bank statement, such as `PRLV SEPA SFR`. The **reference** is an optional note or code sent with the payment. In the example above, `SFR-0226` identifies February’s invoice. A collection code like `COLLECTION-803` tells us which debit the bank processed but leaves the invoice unclear.
+
+### How the matcher chooses
+
+Start with a booked debit that has no invoice link or hold. The matcher looks in the same company’s books for bills with the exact total, down to the cent. A bill’s due date can fall anywhere from three days before the payment to 30 days after it.
+
+```mermaid
+flowchart TD
+    accTitle: How a bank payment gets an invoice match
+    accDescr: A clear match is saved. Plausible bills go to a reviewer. A payment with no eligible suggestion stays open.
+    debit["One outgoing<br/>bank payment"]
+    bills["Check exact total<br/>and date window"]
+    clear{"One clear,<br/>eligible match?"}
+    link["Link bill to payment.<br/>Record why."]
+    choices{"Any eligible bills<br/>to review?"}
+    review["Offer choices.<br/>Keep payment open."]
+    open["Keep payment open.<br/>No suggestion."]
+
+    debit --> bills --> clear
+    clear -->|Yes| link
+    clear -->|No| choices
+    choices -->|Yes| review
+    choices -->|No| open
+```
+
+An **eligible bill** has an invoice number, is still to pay and is available to claim. If two bills from the same supplier fit, an automatic link needs the supplier name and an exact invoice number that occurs once for the company. That number can appear in the reference or in the label.
+
+### Who does what when the reference is empty
+
+Read this sequence from top to bottom. January and February both fit the €29.99 debit. January is already marked paid. The reviewer can choose February if they have evidence that the payment was for that bill.
+
+```mermaid
+sequenceDiagram
+    accTitle: Reviewing the SFR debit with an empty bank reference
+    accDescr: January is already paid. A reviewer can choose February. The matcher checks the evidence again before saving the decision.
+    autonumber
+    actor R as Reviewer
+    participant M as Matcher
+    participant DB as Accounts database
+
+    M->>DB: Look up bills for the €29.99 SFR debit
+    DB-->>M: January is paid. February is still to pay.
+    Note over M,DB: Both bills fit. The payment stays open.
+    R->>M: List payments to review
+    M-->>R: January for context. February can be chosen.
+    R->>M: Confirm February from this list
+    M->>DB: Read the payment and bills again
+    DB-->>M: Return their current details
+    alt The choice is still valid
+        M->>DB: Save the link, reviewer login and time together
+        M-->>R: February is linked to the payment
+    else The evidence for this choice changed
+        M-->>R: Reopen the list before choosing again
+    end
+```
+
+The reviewer can also dismiss February and leave the debit open, or close the review and keep the choice for later. If an automatic link turns out to be wrong, an operator can undo it. That puts the payment on hold. [Try the review commands](USAGE.md#review-an-uncertain-payment) · [Correct an automatic link](USAGE.md#inspect-and-correct-an-automatic-assignment)
+
 ## Upgrade a populated database
 
 Back up the database, stop existing jobs and apply only missing migrations in this order. Both automatic matching and human review use the table created by the fourth migration. [Run the in-place upgrade](USAGE.md#upgrade-an-existing-starter-database)
