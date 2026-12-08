@@ -23,7 +23,7 @@ The CLI tests check the saved assignments and the choices shown to the reviewer.
 
 ## Upgrade a populated database
 
-Back up the database, stop existing jobs and apply only missing migrations in this order. The README's in-place instructions end after the journal. The review commands and the automatic matcher also require the fourth migration.
+Back up the database, stop existing jobs and apply only missing migrations in this order. Both automatic matching and human review use the table created by the fourth migration. [Run the in-place upgrade](README.md#upgrade-an-existing-starter-database)
 
 | Order | Migration | When to apply |
 | --- | --- | --- |

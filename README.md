@@ -1,132 +1,140 @@
-# Auto-matching: bank transactions ↔ supplier invoices
+# Match bank payments to supplier invoices
 
-## Context
+A bank statement tells a company how much it paid. Supplier invoices tell it what it owed. This TypeScript command compares the two in PostgreSQL, one company at a time. When the evidence is clear, it records the invoice ID on the payment. When several bills look plausible, it can offer them for human review. Otherwise the payment stays open.
 
-Our customers' bank transactions and their supplier invoices come from different systems:
-transactions from bank feeds, invoices from uploads and email ingestion. This job pairs them
-automatically so the customer doesn't have to do it by hand. An incorrect pairing is worse
-than no pairing at all. It writes an incorrect accounting record, and the customer is unlikely
-to notice it.
-
-## What's here
-
-- `migrations/`: the database schema.
-- `seeds/`: a deterministic dataset for two companies.
-- `src/matcher.ts`: the revised matching job and guarded operator correction.
-- `main.ts`: the entry point. It runs the job for one company and prints a summary.
-
-Here's how the job is meant to work. It goes through every unmatched outgoing transaction of a
-company and looks for the supplier invoice that transaction pays. That's the invoice whose
-total equals the transaction amount, with a due date between 3 days before and 30 days after
-the transaction date. When it finds one, it records the match. When there's no convincing
-candidate, it leaves the transaction unmatched. A payable candidate with a missing or
-whitespace-only invoice number stays open for review. The CLI writes its invoice ID
-and the reason to stderr. A payment with no bank reference can still match a numbered
-invoice on the full supplier name when the existing uniqueness checks pass.
-
-## Setup
-
-For a new disposable database, follow the reproduction commands below. For an existing starter database, use the in-place upgrade below. The reset script drops the entire public schema.
-
-## What we'd like from you
-
-Please do these in this order:
-
-1. **`FINDINGS.md`**: your critique of this implementation, **ranked by how much each point
-   would hurt us in production**. For each point, state the consequence concretely. We care more
-   about the ranking and the reasoning than about how long the list is.
-2. **A reworked implementation, with tests.** Keep the overall shape: a `tsx` entry point,
-   raw SQL through `pg`, no ORM. Beyond that, use whatever you need, including **any libraries and any test
-   runner you like**. If you think the schema needs to change, change it; a migration is fine. You
-   don't have to keep the existing function signature.
-3. **A short note.** A few paragraphs at the end of `FINDINGS.md` is fine. Tell us what you
-   deliberately left undone, what you'd need from the product side to decide properly, and
-   what you'd build next.
-
-## Time
-
-We think this takes about 3–4 hours. Please don't spend a full day on it. If you run out of
-time, tell us what you'd have done next; that answer counts.
-
-## Ground rules
-
-You can use any tooling, any libraries and AI assistants. In the follow-up conversation,
-though, you'll need to be able to explain and defend every line.
+Consider a €29.99 debit labelled `PRLV SEPA SFR`. January’s SFR bill is already marked paid. February’s bill is open for exactly the same amount. With the label alone, the matcher shows January for context and lets a reviewer choose February. If the bank explicitly names January’s bill, the payment stays open with no suggestion. If it names February’s bill, the matcher can link it automatically. [Follow the example in the findings](FINDINGS.md)
 
 ## Reproduce the solution
 
-From this checkout, use Node 26 and PostgreSQL 16 (the compose service above supplies PostgreSQL). Install with `npm ci`. With the service running, the defaults are localhost:5432 and postgres/postgres. For a different service set PGHOST, PGPORT, PGUSER and PGPASSWORD. The suite connects to the postgres maintenance database and needs a role with CREATEDB. It creates and drops its own UUID-named database. PGDATABASE is ignored by the suite.
+Use Node.js 26 with npm and Docker Compose. From the repository root, install the dependencies and start PostgreSQL 16.
 
 ```sh
+npm ci
 docker compose up -d --wait
+```
+
+Choose an unused name for a **disposable database**. The reset drops its entire public schema and loads two sample companies. The commands below run the reset only if database creation succeeds.
+
+```sh
+export PGHOST=127.0.0.1 PGPORT=5432 PGUSER=postgres PGPASSWORD=postgres
+export PGDATABASE=matcher_demo SIREN=900997767
+
+docker compose exec -T postgres createdb -U postgres "$PGDATABASE" &&
+  npm run db:reset &&
+  npm start -- "$SIREN" &&
+  npm start -- "$SIREN"
+```
+
+The SIREN is a company’s nine-digit French registration number. On this sample, the first run for Atelier Lumière records **29 new matches**. The second records **zero**. The manual OVH assignment is still in place. To try the other company, run `npm start -- 812345678`. Boulangerie Delorme adds zero matches on the sample.
+
+## Review an uncertain payment
+
+In the same terminal, list the payments that have plausible choices.
+
+```sh
+npm run --silent start -- review "$SIREN"
+```
+
+The JSON groups choices by payment. Each choice has a bill, an explanation and a suggestion `id`. The group’s `revision` identifies the evidence you saw. Listing refreshes the suggestions and leaves the payment open. You can return to it later.
+
+Copy the **suggestion ID** and **revision** from the same group. Replace the placeholders below and choose one action.
+
+| Decision | Command |
+| --- | --- |
+| This bill settles the payment | `npm start -- confirm "$SIREN" '<suggestion-id>' '<revision>'` |
+| Dismiss this bill for this payment | `npm start -- dismiss "$SIREN" '<suggestion-id>' '<revision>'` |
+
+Confirmation checks the payment and bill again, then saves the link, the database login and the decision time together. If the evidence changed, list the choices again. Dismissal leaves the payment open. Use individual PostgreSQL logins when decisions need to identify a specific reviewer.
+
+## What qualifies as a match
+
+The starter scored invoices by timing and text and could pick a bill on date alone. The current matcher starts with a booked, unassigned outgoing payment. It looks for bills from the same company whose total, including tax, equals the debit to the cent. The window includes bills due from three days before the payment date through thirty days after it. [Original findings](FINDINGS.md#where-the-first-matcher-went-wrong)
+
+An unclaimed bill marked `ToPay` can receive the link. A paid, pending or already claimed bill can still explain the debit and make another bill ambiguous.
+
+When two bills from the same supplier fit, an automatic match requires an exact invoice number that occurs once for the company. The CLI flags a payable candidate with a missing or whitespace-only invoice number by printing its ID and `missing invoice number`. An empty bank reference can still allow a match when the supplier name and other evidence identify one numbered bill. [Candidate query](src/candidates.sql) · [Supplier and invoice-number rules](src/reconciliation/evidence.ts)
+
+## Run the tests
+
+With the development dependencies and sample server running, use a database login that can create databases. Each CLI test suite creates and removes its own. Run both commands from the repository root.
+
+```sh
 npm test
 ./node_modules/.bin/tsc --noEmit
-docker compose exec postgres createdb -U postgres matcher_demo
-export PGDATABASE=matcher_demo
-npm run db:reset
-npm start
-npm start
 ```
 
-On the complete sample, the two runs report 29 new matches and then zero. The example reset targets the newly created disposable database. To choose another company use `npm start -- 123456789`. The default SIREN is 900997767. To measure candidate selection, run the following after a fresh disposable reset and before the first matcher run, from the checkout root.
-
-```sh
-{ echo 'ANALYZE; PREPARE candidates(uuid) AS'; cat src/candidates.sql; echo "; EXPLAIN (ANALYZE, BUFFERS) EXECUTE candidates('c0000000-0000-4000-8000-00000000000a');"; } | docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d matcher_demo
-```
+The 83 cases cover the matching rules, human decisions, manual corrections, concurrent edits and upgrades. The sample regression compares the exact saved payment and invoice IDs and the reasons for automatic links. To check a pending suggestion across two builds, set `MATCHER_BASE_CHECKOUT` to the absolute path of a separately installed older checkout before running the suite. [Command tests](src/cli-tests) · [Expected sample records](src/fixtures/sample-assignments.txt)
 
 ## Upgrade an existing starter database
 
-From the checkout root, apply the type migration **once**, followed by the decision migration below, to the populated PostgreSQL 16 database before running the revised CLI. The example uses the compose database named `matching`.
+Back up the target database and pause matcher jobs. In a separate terminal, set the PostgreSQL connection variables for that database and use a role with permission to change the schema. The starter schema is the first migration. If it is the only one already installed, run the three remaining files in order with `psql` from the checkout root. [Starter schema](migrations/20260101000000_initial_schema.sql)
 
 ```sh
-docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d matching < migrations/20260102000000_matching_types.sql
+psql -X -v ON_ERROR_STOP=1 -d "$PGDATABASE" \
+  -f migrations/20260102000000_matching_types.sql \
+  -f migrations/20260103000000_match_decisions.sql \
+  -f migrations/20260104000000_invoice_review.sql
 ```
 
-With a local PostgreSQL client, use `psql -v ON_ERROR_STOP=1 -d "$PGDATABASE" -f migrations/20260102000000_matching_types.sql` against the intended database. The upgrade rewrites the money and date columns under table locks, so schedule it when writes can wait. NULLs and existing links survive. It accepts valid YYYY-MM-DD dates and assumes legacy money came from cent-valued inputs. Below 131,072 in absolute value, the nearest cent must round-trip to the original REAL. At larger magnitudes distinct cents can share a REAL. An invalid date or unsafe amount aborts all changes with the field and row ID. Reconcile that row against the original bank or invoice record. For legitimate large amounts, stage the verified source decimals and use them directly for the affected rows in a reviewed migration.
+On a partially upgraded database, apply only the missing files, in that order. The first file above moves amounts to exact cents and dates to calendar days. If it rejects a row, reconcile the value with its source record before retrying. The second adds the automatic decision journal and holds. The last creates the suggestion table used by both matching and human review. Existing assignments keep their values. [Migration guide](FINDINGS.md#upgrade-a-populated-database)
 
 ## Install the matcher
 
-Stop existing matcher jobs and back up the target database. Apply any missing migrations in order, starting with the money and date migration described above and then the decision log migration below. If both are already in place, go straight to installing the runtime dependencies.
-
-Review role grants with the database owner. The migration needs schema ownership. The CLI needs the existing table locks, reads, pointer updates, sequence usage and journal writes. Give existing payment writers USAGE on assignment_revision so their inserts and pointer updates can fire the trigger. Operators also need permission to mark a decision corrected. Restrict direct modification of the journal, revision and hold columns to trusted roles.
-
-Set the PostgreSQL client environment for the intended host, port, user, credentials and database. From the checkout root, apply the decision log migration only if it is pending.
-
-```sh
-psql -v ON_ERROR_STOP=1 -d "$PGDATABASE" -f migrations/20260103000000_match_decisions.sql
-```
-
-Once the database is ready, install the runtime dependencies and start the matcher for the company.
+For a runtime-only installation, set the PostgreSQL connection variables for the target database and set `SIREN` to the company you intend to process.
 
 ```sh
 npm ci --omit=dev
 npm start -- "$SIREN"
 ```
 
-The install includes tsx, pg and the adjacent src/candidates.sql. The migration adds an assignment revision trigger, journal and automatic-matching hold, and refreshes planner statistics. Historical links retain their values and have no inferred decision entries. The sample command without arguments still selects 900997767. Use an explicit SIREN for operations.
+The runtime role needs the table reads, locks and writes used by the command. Existing payment writers also need `USAGE` on the `assignment_revision` sequence so the database can track edits. Run the tests from a development installation.
 
 ## Inspect and correct an automatic assignment
 
-The CLI prints its run UUID before starting. After a lost response, look up that UUID on the primary and reconcile the committed state before retrying. Successful zero-link runs have a header and no link entries. To inspect one run with psql:
+Each automatic run prints a run ID. If the connection drops, look up that ID on the primary database before retrying. In `psql`, substitute the printed ID to see what the run saved. A successful run with zero new links still has a journal header.
 
-```sh
-psql -v ON_ERROR_STOP=1 -v run="$RUN_ID" -d "$PGDATABASE" <<'SQL'
-select r.*, l.transaction_id, l.previous_invoice_id, l.invoice_id, l.assignment_version,
-       l.reason, l.linked_at, l.corrected_at, l.corrected_by
-from match_run r left join match_link l on r.id=l.run_id
-where r.id=:'run' order by l.transaction_id;
-SQL
-npm start -- correct "$SIREN" "$RUN_ID" "$TRANSACTION_ID" "$INVOICE_ID"
+```sql
+SELECT r.id AS run_id, l.transaction_id, l.invoice_id, l.reason, l.corrected_at
+FROM match_run AS r
+LEFT JOIN match_link AS l ON l.run_id = r.id
+WHERE r.id = '<run-id>'
+ORDER BY l.transaction_id;
 ```
 
-Correction restores the previous pointer (automatic writes start from NULL) and pauses that payment for automatic matching. Manual reconciliation can still assign an invoice. The command checks both endpoints' current company, the recorded identities, invoice and assignment revision under the matcher locks. Every SQL assignment to matched_invoice_id, including setting the same value again, stamps a fresh revision. A human confirmation must issue that write to be visible. A repeated successful correction reports Already corrected and makes no write. The journal stores the correction time and database login. Use individual operator logins when individual attribution is required. Treat legacy links as manual review cases.
+To undo a specific automatic link, take its three IDs from the same row.
+
+```sh
+npm start -- correct "$SIREN" '<run-id>' '<transaction-id>' '<invoice-id>'
+```
+
+A successful correction records who undid the link and puts the payment on hold for manual reconciliation. A later manual edit takes precedence. Human-confirmed assignments and historical links use the manual accounting process.
 
 ## Writer wait limits on PostgreSQL 16
 
+Matching and review lock four tables shared by all companies. A writer for another company can wait while a decision completes. The defaults are `MATCH_LOCK_MS=2000` for each lock, `MATCH_STATEMENT_MS=5000` for each statement and `MATCH_IDLE_MS=3000` for an idle transaction. Each setting takes a positive number of milliseconds. PostgreSQL rolls back uncommitted changes when the connection ends. [Transaction and timeout handling](src/company.ts)
+
+<details>
+<summary>Inspect the sample query plan</summary>
+
+On a fresh disposable sample, run this from the checkout root before the first matching run. PostgreSQL shows how it found candidate bills for Atelier, including the time spent and the data it read.
+
 ```sh
-MATCH_LOCK_MS=2000 MATCH_STATEMENT_MS=5000 MATCH_IDLE_MS=3000 npm start -- "$SIREN"
+{
+  printf '%s\n' 'ANALYZE;' 'PREPARE sample_candidates(uuid) AS'
+  cat src/candidates.sql
+  printf '%s\n' ';' "EXPLAIN (ANALYZE, BUFFERS) EXECUTE sample_candidates('c0000000-0000-4000-8000-00000000000a');"
+} | docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d "$PGDATABASE"
 ```
 
-These positive integer millisecond values are the local defaults for matching and correction. Each lock acquisition has a lock timeout. Each statement, including lock acquisition, candidate selection and writing, also has a statement timeout. Idle-in-transaction timeout releases locks if the client stops between statements, including while interpreting candidates. The code uses a fixed number of round trips with no per-link SQL loop. From the start of the first lock through commit there are at most eight statements and seven idle gaps during matching (seven statements and six gaps for correction). With a responsive server, the conservative sum of the matching budgets is 61 seconds per invocation. A typical run ends sooner. This estimate covers one job; other queued jobs and independent blockers can extend a writer's wait. PostgreSQL cancellation, network I/O, commit durability, OS scheduling and backend cleanup depend on the host. This is neither a wall-clock watchdog for the process nor a production SLA.
+</details>
 
-On timeout the CLI exits unsuccessfully and discards its connection. PostgreSQL rolls back uncommitted changes. Inspect the printed run ID before a fresh retry, especially after response loss during commit.
+## Where to read the code
+
+| To follow a payment | Start here |
+| --- | --- |
+| See which command runs and which company it selects | [CLI entry point](main.ts) · [Company lookup](src/company.ts) |
+| Follow candidate bills from PostgreSQL into the rules | [Candidate loader](src/candidates.ts) · [Candidate assessment](src/reconciliation/candidate.ts) |
+| See what makes a suggestion and how a person’s choice is saved | [Choice rules](src/reconciliation/suggestions.ts) · [Review and confirmation](src/review.ts) |
+| Trace an automatic assignment or its correction | [Matching and correction](src/matcher.ts) |
+
+The findings explain why the database types and indexes matter and which accounting decisions remain open for late bills, returned debits and instalments. [Database changes](FINDINGS.md#what-changed-underneath) · [Open decisions](FINDINGS.md#what-i-would-settle-before-live-use) · [Original exercise brief](https://github.com/Balghisa12/matcher/blob/afc9c8bf757961a3ffe05bcedafc7f8a100f54ca/README.md)
