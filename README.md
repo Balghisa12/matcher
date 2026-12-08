@@ -19,7 +19,10 @@ Here's how the job is meant to work. It goes through every unmatched outgoing tr
 company and looks for the supplier invoice that transaction pays. That's the invoice whose
 total equals the transaction amount, with a due date between 3 days before and 30 days after
 the transaction date. When it finds one, it records the match. When there's no convincing
-candidate, it leaves the transaction unmatched.
+candidate, it leaves the transaction unmatched. A payable candidate with a missing or
+whitespace-only invoice number stays open for review. The CLI writes its invoice ID
+and the reason to stderr. A payment with no bank reference can still match a numbered
+invoice on the full supplier name when the existing uniqueness checks pass.
 
 ## Setup
 

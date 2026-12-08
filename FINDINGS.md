@@ -64,7 +64,7 @@ still explain the debit. Two payable bills, or two plausible bills from the
 same supplier, require an exact, unique invoice number. If any candidate
 also fits another eligible debit, the matcher leaves the payment open. [Candidate query](src/candidates.sql)
 
-**Read the supplier’s whole name.** With one clear candidate and no invoice
+**Read the supplier’s whole name.** With one clear numbered candidate and no bank
 reference, the full supplier name can support a match. Extra spaces in a
 supplier name are harmless. Digits can be meaningful. An old bill from
 `Studio 54` helps the matcher recognize that merchant on a new payment and avoid
@@ -97,10 +97,10 @@ has identified the correct invoice for each payment. [Run the checks](README.md#
 
 ## What I would settle before deployment
 
-**Enforce the naming rule at import.** In a separate check, an invoice whose
-number contained only spaces still received a supplier-only match. Agree the
-permitted formats with the invoice source, flag invalid numbers on import, and
-keep those bills out of automatic matching. This is the first fix I would make.
+**Enforce the naming rule at import.** The matcher now leaves bills with absent or whitespace-only
+numbers open and reports their IDs for review. A malformed payable rival still blocks
+a choice between bills. Agree the permitted formats with the invoice source so it
+can flag these bills on import as well.
 
 **Establish what the bank and invoice feeds guarantee.** An amount or a date in
 a bank label can itself look like an invoice number. A new merchant may be

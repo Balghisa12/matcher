@@ -58,6 +58,8 @@ export function runAutoMatching(siren: string, run = randomUUID()) {
       ) suppliers
     `, [company]);
     const readSupplier = supplierReader(names.rows.map(row => row.name));
+    const missingNumbers = new Set(candidates.rows.filter(row => row.invoice_number === null).map(row => row.invoice_id));
+    for (const invoice of missingNumbers) console.warn(`Review invoice ${invoice}: missing invoice number`);
     const links = candidates.rows.flatMap(row => {
       const reason = matchReason(row, readSupplier);
       return reason ? [{ ...row, reason }] : [];
