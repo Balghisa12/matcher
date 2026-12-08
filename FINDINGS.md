@@ -83,3 +83,36 @@ Two cleanups would make the code easier for the next reader. Rename `requires_re
 **How should accounting handle returns and instalments?** A rejected €100 debit kept its bill even after the bank retried the payment. In another example, €50 intended as half of a €100 bill claimed a different €50 bill. The matcher currently handles one full payment for one bill. We need a rule for releasing a returned payment’s claim and a way to record how much of each bill has been paid. An operator also needs to see when a payment on hold, a deleted payment or a reused invoice number blocks a match.
 
 **What would make a rollout convincing?** I would first compare proposed links on a copy of the data with an accountant’s answers. Older links need their own review. One upgrade rehearsal preserved 508 links. Eight belonged to incoming credits, and 13 invoices appeared twice. A two-company test also showed a job delaying another company’s writer because it locks four shared tables. I would test narrower locks and rehearse the upgrade, restore and correction on the deployment host. The exercise is ready to run and explain. Those checks come before unattended writes to customer accounts. [Database wait limits](README.md#writer-wait-limits-on-postgresql-16)
+
+## Reviewing an uncertain payment
+
+On the €29.99 debit labelled `PRLV SEPA SFR`, the amount, dates and supplier fit both January and February. The reviewer sees both invoice numbers, due dates and statuses together. Closing the terminal leaves the payment open. When January is already paid it appears under `context`, and February is the only selectable bill. A blank number **on the bill** still needs data correction.
+
+Run these commands against your disposable database. On an existing installation at the previous matcher version, apply the new migration once with `psql -v ON_ERROR_STOP=1 -f migrations/20260104000000_invoice_review.sql`. A fresh sample reset already includes it.
+
+```sh
+npm start -- 900997767
+npm run --silent start -- review 900997767
+```
+
+Under the payment you want, copy the chosen bill's suggestion `id` and the payment group's `revision`. The ID survives later runs. The revision identifies the evidence you saw. To make one decision in a shell, enter those values at the prompts.
+
+```sh
+read -r suggestion
+read -r revision
+npm start -- confirm 900997767 "$suggestion" "$revision"
+```
+
+Use `dismiss` in place of `confirm` to remove that suggestion. A dismissal leaves the underlying bills in the automatic evidence check. If the evidence changed, list again before choosing. Confirming a bill saves the assignment and the database login and time together. The human decision lives in `invoice_suggestion`. The automatic journal and the command's automatic count cover automatic assignments only.
+
+**Reviewer identity.** The CLI trusts PostgreSQL authentication and records `session_user`. Give each reviewer a distinct database login for individual attribution. Shared credentials identify the shared account. The company argument scopes the operation. Access control over which companies an operator can work with belongs to the database deployment. Review commands use the matcher's existing table locks and timeouts, so a busy writer can delay another company.
+
+**Verification.** On PostgreSQL 16 the published base `8f6cd712c6ecfcbbb12a419ecaba1c9171fd4e44` and the review matcher both added 29 then zero links for Atelier Lumière, and zero on both runs for Boulangerie Delorme. The manual OVH debit `e0000005-0000-4000-8000-000000000001` kept bill `f0000005-0000-4000-8000-000000000001`. The sample regression compares every saved pair and automatic journal reason to the base capture (30 assignment rows followed by 29 journal rows). A populated upgrade rehearsal preserved a prior correction, its hold, the manual link and the remaining automatic links. [Exact base capture](src/fixtures/sample-assignments.txt)
+
+Run `npm test` with PostgreSQL available and a login that can create disposable databases, then `npx tsc --noEmit`. The suite covers paid context, decisions from separate CLI sessions, manual edits, changing evidence, holds, competing payments and cross-company IDs. To reproduce the two SFR scenarios alone, run `npx vitest run -t 'lists two selectable|refreshes paid context'`. Existing date windows, single-payment accounting and correction rules still apply. The automatic correction command handles automatic journal entries. Reversing a confirmed human choice requires the existing manual accounting process.
+
+### When the bank supplies a reference
+
+A collection reference can identify the debit without identifying its bill. For the €29.99 `PRLV SEPA SFR` debit, `COLLECTION-803` appears alongside the payment. When that value matches no invoice number in the payment’s company, the reviewer can still compare January and February because the supplier name, total and due dates fit. If the reference identifies a different bill in the same company, even an already-paid bill, the CLI withholds the conflicting choices. An invoice with that number in another company leaves the original choices and their review revision intact. Each suggestion can be confirmed only under its own company’s registration number.
+
+Sometimes the bank *does* give an invoice number, but both bills carry it. With `SFR-103` on both bills and in the bank reference, the CLI explains that the number is shared. Each choice shows its due date and has its own suggestion ID. In the verified example, confirming the February suggestion linked the bill due February 12 exactly once. Changing the bank reference invalidated the earlier review. Run these cases on disposable PostgreSQL with `npx vitest run -t 'monthly bills for SFR|opaque reference changes|opaque-reference review|also reads as another|with an opaque reference'`.
