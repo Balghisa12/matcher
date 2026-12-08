@@ -91,7 +91,7 @@ An unknown collection code still allows human review. A reference identifying a 
 
 ## Where the first matcher went wrong
 
-The starter filtered bills by amount and date, then scored them for timing and familiar text. A bill could win on date alone. We ranked these findings by the harm they could cause to the accounts. [Original implementation](https://github.com/Balghisa12/matcher/blob/afc9c8bf757961a3ffe05bcedafc7f8a100f54ca/src/commands/match-payments.ts)
+The starter filtered bills by amount and date, then scored them for timing and familiar text. A bill could win on date alone. We ranked these findings by the harm they could cause to the accounts. [Original implementation](https://github.com/Balghisa12/matcher/blob/afc9c8bf757961a3ffe05bcedafc7f8a100f54ca/src/matcher.ts)
 
 1. **It could erase an accountant’s work.** A person chose an invoice while the job was running. The job then saved its earlier choice over theirs.
 2. **It could use one bill twice.** It dropped the sign from the bank amount. A €29.99 debit and a €29.99 incoming receipt both claimed the SFR bill in a test. Two outgoing payments could also claim it.
