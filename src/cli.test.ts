@@ -560,7 +560,7 @@ it('lists two selectable SFR bills under the open payment and reuses their IDs',
   expect(await writeCount()).toBe(0);
 });
 
-it('refreshes paid context and refuses an outdated review and a foreign company', async () => {
+it("refreshes paid context and refuses confirmation using stale evidence or another company's SIREN", async () => {
   await sfrReview();
   const [before] = await list();
   await fixture.query("update buying_invoice set invoice_status='Paid' where id=$1",[id(11)]);
@@ -722,20 +722,36 @@ it('requires a fresh review after the opaque reference changes', async () => {
   expect(await links()).toEqual([id(12)]);
 });
 
-it.each(['Paid','claimed','foreign','outside date window'])('keeps a reference to a %s bill out of opaque-reference review', async kind => {
+it.each(['Paid','claimed','outside date window'])('keeps a reference to a %s bill out of opaque-reference review', async kind => {
   await sfrReview();
   await bill(13,29.99,'COLLECTION-803','SFR');
   if (kind === 'Paid') await fixture.query("update buying_invoice set invoice_status='Paid' where id=$1",[id(13)]);
   if (kind === 'claimed') await payment(22,-29.99,'manual',null,13);
-  if (kind === 'foreign') {
-    await fixture.query("insert into company values ($1,'123456789','Other')",[id(3)]);
-    await fixture.query('update buying_invoice set company_id=$1 where id=$2',[id(3),id(13)]);
-  }
   if (kind === 'outside date window') await fixture.query("update buying_invoice set due_date='2025-11-01' where id=$1",[id(13)]);
   await fixture.query("update transaction set reference=' collection-803 ' where id=$1",[id(21)]);
   expect((await run()).stdout).toMatch(/Matched 0\b/);
   expect(await list()).toEqual([]);
   expect(await writeCount()).toBe(0);
+});
+
+it("keeps local review choices when another company has the bank reference as an invoice number", async () => {
+  await sfrReview();
+  await fixture.query("update transaction set reference='COLLECTION-803'");
+  const [before] = await list();
+  expect(before.choices.map((choice: {invoice:string}) => choice.invoice)).toEqual([id(11),id(12)]);
+
+  await fixture.query("insert into company values ($1,'123456789','Other')",[id(3)]);
+  await fixture.query(`insert into buying_invoice values
+    ($1,$2,'SFR','COLLECTION-803',29.99,0,'2026-01-13','ToPay',null)`,[id(13),id(3)]);
+  expect((await run()).stdout).toMatch(/Matched 0\b/);
+  expect(await list()).toEqual([before]);
+  expect(await writeCount()).toBe(0);
+  expect(await links()).toEqual([null]);
+
+  const february = before.choices[1];
+  expect(await review('confirm','900997767',february.id,before.revision)).toContain('Suggestion confirmed');
+  expect(await links()).toEqual([id(12)]);
+  expect((await fixture.query('select * from match_link')).rows).toEqual([]);
 });
 
 it('rejects a shared reference when the label also reads as another plausible merchant', async () => {

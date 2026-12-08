@@ -22,15 +22,14 @@ export async function loadCandidates(client: PoolClient, company: string) {
     ) suppliers
   `, [company]);
   const readSupplier = supplierReader(names.rows.map(row => row.name));
-  // Check only references present on these payments. A known number on a bill
-  // outside the eligible set (even in another company) still vetoes a mismatch.
+  // An ineligible bill can still explain a reference in this company's books.
   const references = [...new Set(candidates.rows.flatMap(row =>
     row.reference && row.reference !== row.remote_id ? [row.reference] : []))];
   const knownReferences = new Set<string>();
   if (references.length) {
     const known = await client.query<{number: string}>(`
       select distinct matching_text(invoice_number) as number from buying_invoice
-      where matching_text(invoice_number) = any($1::text[])`, [references]);
+      where company_id=$1 and matching_text(invoice_number) = any($2::text[])`, [company,references]);
     for (const row of known.rows) knownReferences.add(row.number);
   }
   return candidates.rows.map(row => ({

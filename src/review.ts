@@ -12,7 +12,7 @@ function explainChoice(row: Assessed) {
   if (row.reviewEvidence === 'shared_reference')
     return 'Supplier, amount and dates fit. Multiple bills share this invoice number. Compare their due dates before choosing.';
   if (row.reviewEvidence === 'opaque_reference')
-    return 'Supplier, amount and dates fit. The bank reference does not identify a known invoice.';
+    return 'Supplier, amount and dates fit. The bank reference does not identify a known invoice for this company.';
   if (Number(row.payments_per_bill) > 1)
     return 'Supplier, amount and dates fit. Other payments also fit this bill.';
   if (row.requires_reference && !row.reference)
