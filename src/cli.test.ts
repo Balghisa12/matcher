@@ -42,7 +42,7 @@ beforeEach(async () => {
   await fixture.query("insert into company values ($1,'900997767','Company')",[id(1)]);
   await fixture.query('insert into account values ($1,$2,null)',[id(2),id(1)]);
 });
-async function bill(n: number, amount: number, number = 'A-' + n, supplier: string | null = 'SFR', due = '2026-01-15') {
+async function bill(n: number, amount: number, number: string | null = 'A-' + n, supplier: string | null = 'SFR', due = '2026-01-15') {
   await fixture.query("insert into buying_invoice values ($1,$2,$3,$4,$5,0,$6,'ToPay',null)",
     [id(n),id(1),supplier,number,amount,due]);
 }
@@ -66,6 +66,31 @@ it('links only the eligible debit and performs no repeat writes', async () => {
   expect.soft(await writeCount()).toBe(1);
   expect.soft((await run()).stdout).toMatch(/Matched 0\b/);
   expect(await writeCount()).toBe(1);
+});
+
+it.each([
+  ['missing', null], ['empty', ''], ['spaces', '   '], ['tabs and newline', '\t\n'],
+  ['next line', '\u0085'], ['byte-order mark', '\ufeff'], ['nonbreaking space', '\u00a0'], ['mixed whitespace', ' \u00a0\t'],
+])('leaves a bill with a %s invoice number for review', async (_, number) => {
+  await bill(11,10,number); await payment(21,-10);
+  await bill(12,20,'INV  42'); await payment(22,-20);
+  const first = await run();
+  expect.soft(await links()).toEqual([null,id(12)]);
+  expect.soft(first.stderr).toContain(`Review invoice ${id(11)}: missing invoice number`);
+  expect.soft(first.stdout).toMatch(/Matched 1\b/);
+  expect.soft((await run()).stdout).toMatch(/Matched 0\b/);
+  expect.soft(await writeCount()).toBe(1);
+  expect((await fixture.query('select transaction_id, invoice_id from match_link')).rows)
+    .toEqual([{transaction_id:id(22), invoice_id:id(12)}]);
+});
+
+it.each(['\u00a0', '\u0085'])('keeps a blank-number rival in the contest for a referenced payment (%#)', async number => {
+  await bill(11,10,'INV-42'); await bill(12,10,number);
+  await payment(21,-10,'SFR INV-42','INV-42');
+  const result = await run();
+  expect.soft(result.stdout).toMatch(/Matched 0\b/);
+  expect.soft(result.stderr).toContain(`Review invoice ${id(12)}: missing invoice number`);
+  expect(await links()).toEqual([null]);
 });
 
 it('preserves the invoice chosen while the CLI is waiting', async () => {

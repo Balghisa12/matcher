@@ -43,7 +43,8 @@ export function supplierReader(names: Iterable<string | null>) {
 
 export function matchReason(row: Evidence, read: ReturnType<typeof supplierReader>): string | null {
   const number = row.invoice_number;
-  if (!row.label || !row.supplier_name || (number && number === row.remote_id)) return null;
+  if (!number || !/[^\p{White_Space}\uFEFF]/u.test(number)) return null;
+  if (!row.label || !row.supplier_name || number === row.remote_id) return null;
   const reference = row.reference === row.remote_id ? null : row.reference;
   if (reference && (reference !== number || !row.unique_number)) return null;
 
@@ -60,7 +61,7 @@ export function matchReason(row: Evidence, read: ReturnType<typeof supplierReade
       name => name !== row.supplier_name && row.plausible_suppliers?.includes(name)));
     return competing ? null : 'supplier';
   }
-  if (!number || !row.unique_number || !words.includes(number) || (!reference && !tokens.includes(number))) return null;
+  if (!row.unique_number || !words.includes(number) || (!reference && !tokens.includes(number))) return null;
   const named = read(words, row.remote_id, number);
   if (named.length !== 1 || named[0] !== row.supplier_name) return null;
   if (!reference && tokens.some(token => token !== number && read(words, row.remote_id, token).length)) return null;

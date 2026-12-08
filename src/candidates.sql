@@ -1,5 +1,8 @@
 with bills as (
-  select i.*, matching_text(invoice_number) as number,
+  select i.*,
+         -- Unicode White_Space plus the byte-order mark, independent of the database locale.
+         case when invoice_number collate "C" ~ U&'[^[:space:]\0085\00A0\1680\2000-\200A\2028\2029\202F\205F\3000\FEFF]'
+              then matching_text(invoice_number) end as number,
          count(*) over (partition by matching_text(invoice_number)) as number_uses
   from buying_invoice i
   where company_id = $1
@@ -32,4 +35,6 @@ select transaction_id, invoice_id, number as invoice_number, number_uses = 1 as 
        (bill_count > 1 or supplier_bill_count > 1) as requires_reference, matching_supplier(label) as label,
        matching_text(reference) as reference, matching_text(remote_id) as remote_id,
        supplier_name, plausible_suppliers
-from choices where not matching_paused and most_competing_payments = 1 and (bill_count = 1 or all_bills_numbered)
+from choices
+where not matching_paused
+  and (number is null or (most_competing_payments = 1 and all_bills_numbered))
