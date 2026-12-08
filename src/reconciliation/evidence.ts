@@ -6,7 +6,7 @@ export type Evidence = {
   invoice_number: string | null;
   supplier_name: string | null;
   unique_number: boolean;
-  requires_reference: boolean;
+  requires_reference: boolean | null;
   plausible_suppliers?: (string | null)[];
 };
 
@@ -41,8 +41,10 @@ export function supplierReader(names: Iterable<string | null>) {
   };
 }
 
-function validInvoiceNumber(value: string | null): value is string {
-  return !!value && /[^\p{White_Space}\uFEFF]/u.test(value);
+function invoiceIdentifiers(row: Evidence) {
+  const number = row.invoice_number;
+  if (!number || number === row.remote_id || !/[^\p{White_Space}\uFEFF]/u.test(number)) return null;
+  return { number, reference: row.reference === row.remote_id ? null : row.reference };
 }
 
 function supplierEvidence(row: Evidence, read: ReturnType<typeof supplierReader>, number: string,
@@ -67,10 +69,10 @@ function supplierEvidence(row: Evidence, read: ReturnType<typeof supplierReader>
   return 'label_number';
 }
 
-export function matchReason(row: Evidence, read: ReturnType<typeof supplierReader>): string | null {
-  const number = row.invoice_number;
-  if (!validInvoiceNumber(number) || number === row.remote_id) return null;
-  const reference = row.reference === row.remote_id ? null : row.reference;
+export function automaticReason(row: Evidence, read: ReturnType<typeof supplierReader>): string | null {
+  const identifiers = invoiceIdentifiers(row);
+  if (!identifiers) return null;
+  const { number, reference } = identifiers;
   if (reference && (reference !== number || !row.unique_number)) return null;
   const evidence = supplierEvidence(row, read, number, !!reference);
   if (!evidence || (evidence === 'label_number' && !row.unique_number)) return null;
@@ -79,10 +81,10 @@ export function matchReason(row: Evidence, read: ReturnType<typeof supplierReade
   return evidence;
 }
 
-export function reviewEvidence(row: Evidence, read: ReturnType<typeof supplierReader>, knownReferences: Set<string>) {
-  const number = row.invoice_number;
-  if (!validInvoiceNumber(number) || number === row.remote_id) return null;
-  const reference = row.reference === row.remote_id ? null : row.reference;
+export function reviewEvidence(row: Evidence, read: ReturnType<typeof supplierReader>, knownReferences: ReadonlySet<string>) {
+  const identifiers = invoiceIdentifiers(row);
+  if (!identifiers) return null;
+  const { number, reference } = identifiers;
   const identifiesBill = reference === number;
   if (reference && !identifiesBill && knownReferences.has(reference)) return null;
   if (!supplierEvidence(row, read, number, identifiesBill)) return null;
@@ -92,5 +94,5 @@ export function reviewEvidence(row: Evidence, read: ReturnType<typeof supplierRe
 }
 
 export function corroboratesInvoice(row: Evidence): boolean {
-  return matchReason(row, supplierReader(row.plausible_suppliers ?? [row.supplier_name])) !== null;
+  return automaticReason(row, supplierReader(row.plausible_suppliers ?? [row.supplier_name])) !== null;
 }

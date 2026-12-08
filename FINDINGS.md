@@ -11,7 +11,28 @@ The company has two bills from SFR for exactly €29.99.
 
 February looks tempting. But this debit could be *why January is already marked paid*. The bank named the supplier and gave no clue about the month. Assigning it to February would make the books look settled and hide the mistake.
 
-We made this a test. With the label alone, the payment stays open. Put `SFR-0126` in the bank’s reference field and it stays open because January is already paid. Put `SFR-0226` there and the matcher links February exactly once. [Follow the SFR case in the command tests](src/cli.test.ts#L287)
+A **suggestion** is a bill the reviewer can choose. An **assignment** is the link saved on the payment. For this debit, the bank reference determines what happens.
+
+| Bank reference | What happens to the €29.99 debit |
+| --- | --- |
+| Empty (supplier label alone) | The payment stays open. The reviewer can choose February and sees the paid January bill for context. |
+| `SFR-0126` (January) | The payment stays open. The reference identifies the already-paid January bill, so the reviewer has no selectable suggestion. |
+| `SFR-0226` (February) | The reference identifies the eligible February bill. The matcher assigns it automatically, exactly once. |
+
+The CLI tests check the saved assignments and the choices shown to the reviewer. [Automatic assignments](src/cli-tests/automatic.test.ts#L149) · [Paid January context](src/cli-tests/human-review.test.ts#L26) · [Review with a reference to a paid bill](src/cli-tests/human-review.test.ts#L172)
+
+## Upgrade a populated database
+
+Back up the database, stop existing jobs and apply only missing migrations in this order. The README's in-place instructions end after the journal. The review commands and the automatic matcher also require the fourth migration.
+
+| Order | Migration | When to apply |
+| --- | --- | --- |
+| 1 | [Starter schema](migrations/20260101000000_initial_schema.sql) | Already present on a populated starter database |
+| 2 | [Exact cents and calendar dates](migrations/20260102000000_matching_types.sql) | After the starter schema |
+| 3 | [Assignment journal and holds](migrations/20260103000000_match_decisions.sql) | After the money and date migration |
+| 4 | [Human review decisions](migrations/20260104000000_invoice_review.sql) | After the journal |
+
+From the checkout root, with the PostgreSQL connection variables set, apply each pending file using `psql -v ON_ERROR_STOP=1 -d "$PGDATABASE" -f "$file"`, setting `file` to its path in the table. **Disposable reset:** `npm run db:reset` drops the public schema and loads the sample. Use it only on a database created for that purpose.
 
 ## Where the first matcher went wrong
 
@@ -33,9 +54,9 @@ The starter filtered bills by amount and date, then scored them for timing and f
 
 **Read the whole name and number.** In `SEPA Studio 54`, the digits belong to a possible supplier name. An older bill from `Studio 54` helps prevent a link to a supplier called `Studio` whose invoice number is `54`. Supplier names tolerate extra spaces. Invoice numbers ignore case and outer spaces but keep punctuation, leading zeros and interior spaces.
 
-When several bills fit, the matcher needs supplier evidence and an exact invoice number that occurs once for the company. That number can appear in the bank’s reference field or as a separate number in the label. The bank’s own tracking ID identifies the payment and is excluded as invoice evidence. [Text matching rules](src/evidence.ts)
+When several bills fit, the matcher needs supplier evidence and an exact invoice number that occurs once for the company. That number can appear in the bank’s reference field or as a separate number in the label. The bank’s own tracking ID identifies the payment and is excluded as invoice evidence. [Text matching rules](src/reconciliation/evidence.ts)
 
-**Check whose number is missing.** A candidate bill with a missing, empty or whitespace-only invoice number stays open. The command prints the bill’s internal database ID and `missing invoice number` for review. A blank payable bill still counts as a rival, so its presence cannot make another bill look like the only choice. A *payment* with an empty bank reference can still match a properly numbered bill on the full supplier name when there is one clear candidate. [Blank-number tests](src/cli.test.ts#L71)
+**Check whose number is missing.** A candidate bill with a missing, empty or whitespace-only invoice number stays open. The command prints the bill’s internal database ID and `missing invoice number` for review. A blank payable bill still counts as a rival, so its presence cannot make another bill look like the only choice. A *payment* with an empty bank reference can still match a properly numbered bill on the full supplier name when there is one clear candidate. [Blank-number tests](src/cli-tests/automatic.test.ts#L15)
 
 **Save a link a person can trace.** The matcher puts the invoice ID on the payment. The invoice’s paid status is a separate field. In the same database transaction the matcher records the run, payment, invoice and reason in a journal. PostgreSQL saves both changes together or rolls them back. An operator can undo a specific automatic link while it is current. A later human choice takes precedence, even if it confirms the same invoice. After a correction the payment stays on hold for review. [Matching and correction](src/matcher.ts) · [How to inspect a run](README.md#inspect-and-correct-an-automatic-assignment)
 
@@ -43,38 +64,27 @@ When several bills fit, the matcher needs supplier evidence and an exact invoice
 
 A **migration** updates a database that already contains records. We moved money to `numeric(18,2)` for exact cents and due dates to `date` for calendar days. If the migration cannot recover the cents or read a valid date, it stops and identifies the row. Another migration adds the decision journal and tracks later edits to a payment’s link. [Money and date migration](migrations/20260102000000_matching_types.sql) · [Journal migration](migrations/20260103000000_match_decisions.sql)
 
-An **index** helps the database find a row by a key. The four original tables each had a primary-key index. The two journal tables added two more. All six support primary keys. An extra index for searches by company or amount is still an option to measure on a larger dataset. The reduction in repeated reads came from finding possible pairs in one query.
+An **index** helps the database find a row by a key. The four original tables each had a primary-key index. The two journal tables and the review table each add a primary-key index. Review also has a unique index on company, payment and invoice, for eight indexes in total. An extra index for searches by company or amount is still an option to measure on a larger dataset. The reduction in repeated reads came from finding possible pairs in one query.
 
-On the fresh sample it returned **170 pairs**, including one invoice flagged for a blank number. A separate lookup returned 55 supplier names. Only 29 pairs became new links. [Original tables](migrations/20260101000000_initial_schema.sql) · [Candidate query](src/candidates.sql)
+On the fresh Atelier sample the candidate query returned **2,754 pairs**, including one invoice flagged for a blank number. A separate lookup returned 55 supplier names. Only 29 pairs became new links. [Original tables](migrations/20260101000000_initial_schema.sql) · [Candidate query](src/candidates.sql)
 
 The shipped command runs with only the packages it needs in production. For local practice, the reset script builds a disposable database from the migrations and the two-company sample. An existing database has its own upgrade procedure. [Sample data](seeds/seed.sql) · [Reset script](scripts/reset.ts) · [Install and upgrade](README.md#install-the-matcher)
 
 ## What we checked
 
-The starter had two tests for trimming text and subtracting dates. The current suite passed **60 tests** on disposable PostgreSQL, alongside strict TypeScript checking.
+The human-review base passed 81 cases. All 81 still run under their original names. Two new cases bring the total to 83, alongside strict TypeScript checking.
 
-- **15 text tests** check how the matcher reads supplier names, whole invoice numbers and conflicting references. [Text tests](src/matcher.test.ts)
-- **45 command and database tests** check the invoice ID actually saved, the journal, competing bills, cents and dates, upgrades, and a human editing a link while a job runs. Before the blank-number fix, all six invalid invoices in one example received links. Replaying it now flags all six and links only the correctly numbered invoice. [Command tests](src/cli.test.ts)
+- The 15 [supplier and number cases](src/reconciliation/evidence.test.ts) exercise bank labels and references. A new [choice test](src/reconciliation/suggestions.test.ts) checks the available February bill, its explanation and its paid January rival without PostgreSQL.
+- The 66 original CLI cases cover [automatic matching](src/cli-tests/automatic.test.ts), [human review](src/cli-tests/human-review.test.ts), [corrections and concurrency](src/cli-tests/corrections-concurrency.test.ts) and [upgrades and the sample](src/cli-tests/upgrades-sample.test.ts). Each suite has a private database.
+- In a normal `npm test` run, the continuity test opens decisions and acts on them in separate CLI processes using the current build. To check continuity across two builds, set `MATCHER_BASE_CHECKOUT` to the absolute path of a separately installed older snapshot. The older build opens the decisions and the current build acts on them in the same database. [Continuity test](src/cli-tests/continuity.test.ts)
 
-On the supplied sample the first run added **29 new links** and preserved the existing manual OVH link. The second added **zero**.
+## Following the rules in code
 
-Across the four TypeScript files used by the running command, the tests executed 96 of 102 lines and 93 of 111 branches (the different paths through a decision). We checked SQL and migrations through their effects in PostgreSQL. Measuring real accounting accuracy needs payments whose correct invoices an accountant has identified. [Reproduce the sample and tests](README.md#reproduce-the-solution)
+From [the CLI](main.ts), matching, listing and human decisions all use [the loader](src/candidates.ts). The loader supplies company-specific facts to [the reconciliation domain](src/reconciliation/candidate.ts). There, [automatic and review evidence](src/reconciliation/evidence.ts) share supplier and invoice-number rules. Automatic matching can record a link directly. When a payment needs human review, [the choice rules](src/reconciliation/suggestions.ts) explain the available bills and hash the ordered evidence for every rival.
 
-## Is the code easy to change?
+Each review choice has a durable ID. During confirmation, PostgreSQL locks four tables shared by all companies (`transaction`, `account`, `company` and `buying_invoice`). The command selects one company by its SIREN, rechecks whether the bill is still eligible, and saves the assignment, reviewer login and decision time in one transaction. A writer for another company can therefore wait for confirmation to finish. [Table locks and company selection](src/company.ts) · [Confirmation](src/review.ts)
 
-**I would keep this structure for the exercise.** Start at `main.ts`. Inside a run, `src/candidates.sql` finds possible bills, `src/evidence.ts` interprets the bank’s words, and `src/matcher.ts` saves or corrects the link. You can try the `Studio 54` text rule without opening a database connection. The hardest part to maintain is the agreement between those first two jobs.
-
-The five SOLID principles are useful here as questions about what it costs to change a rule.
-
-| Design question | What we found |
-| --- | --- |
-| **Single responsibility.** Does each part have one clear job? | `candidates.sql` finds possible pairs and `matchReason` judges the text. `runAutoMatching` carries more responsibility. It loads candidates, prints warnings and saves links. |
-| **Open/closed.** How much existing code changes for a new rule? | The blank-number fix touched both SQL and TypeScript. An invisible next-line character initially slipped through. The same examples need to exercise both checks. |
-| **Liskov substitution.** Can one implementation stand in for another? | There is a single matcher and a single storage implementation. Substitution has little bearing on this design. |
-| **Interface segregation.** Can callers ask for just what they need? | `runAutoMatching` starts a company run. `correctLink` takes the specific run, payment and invoice to undo. Callers use either operation independently. |
-| **Dependency inversion.** What does a decision depend on? | `matchReason` takes plain values and a supplier lookup. It can run in memory. The save path uses PostgreSQL directly for locks and rollback. |
-
-Two cleanups would make the code easier for the next reader. Rename `requires_reference` to say it means “needs invoice-number evidence.” Its present name suggests the bank’s separate reference field is mandatory. Then group the long command test file by matching, corrections, upgrades and concurrent edits. Keep the historical `Studio 54` case in those command tests. The small text-test helper can see fewer suppliers than the real command. [Decision function](src/evidence.ts#L44) · [SQL flags](src/candidates.sql) · [Command tests](src/cli.test.ts)
+Automatic assignments and corrections have their own journal. [Matching and correction](src/matcher.ts)
 
 ## What I would settle before live use
 
@@ -86,9 +96,9 @@ Two cleanups would make the code easier for the next reader. Rename `requires_re
 
 ## Reviewing an uncertain payment
 
-On the €29.99 debit labelled `PRLV SEPA SFR`, the amount, dates and supplier fit both January and February. The reviewer sees both invoice numbers, due dates and statuses together. Closing the terminal leaves the payment open. When January is already paid it appears under `context`, and February is the only selectable bill. A blank number **on the bill** still needs data correction.
+With only the `PRLV SEPA SFR` label and an empty bank reference, the reviewer sees both €29.99 bills with their invoice numbers, due dates and statuses. The paid January bill appears under `context`, and February is the only selectable bill. Closing the terminal leaves the payment open. If the bank explicitly references the paid January bill, the review list offers no choice for this debit. A blank number **on the bill** still needs data correction.
 
-Run these commands against your disposable database. On an existing installation at the previous matcher version, apply the new migration once with `psql -v ON_ERROR_STOP=1 -f migrations/20260104000000_invoice_review.sql`. A fresh sample reset already includes it.
+Run these commands against your disposable database. For an existing installation, follow the populated upgrade sequence above.
 
 ```sh
 npm start -- 900997767
@@ -107,7 +117,7 @@ Use `dismiss` in place of `confirm` to remove that suggestion. A dismissal leave
 
 **Reviewer identity.** The CLI trusts PostgreSQL authentication and records `session_user`. Give each reviewer a distinct database login for individual attribution. Shared credentials identify the shared account. The company argument scopes the operation. Access control over which companies an operator can work with belongs to the database deployment. Review commands use the matcher's existing table locks and timeouts, so a busy writer can delay another company.
 
-**Verification.** On PostgreSQL 16 the published base `8f6cd712c6ecfcbbb12a419ecaba1c9171fd4e44` and the review matcher both added 29 then zero links for Atelier Lumière, and zero on both runs for Boulangerie Delorme. The manual OVH debit `e0000005-0000-4000-8000-000000000001` kept bill `f0000005-0000-4000-8000-000000000001`. The sample regression compares every saved pair and automatic journal reason to the base capture (30 assignment rows followed by 29 journal rows). A populated upgrade rehearsal preserved a prior correction, its hold, the manual link and the remaining automatic links. [Exact base capture](src/fixtures/sample-assignments.txt)
+**Verification.** On PostgreSQL the published base `8f6cd712c6ecfcbbb12a419ecaba1c9171fd4e44` and the review matcher both added 29 then zero links for Atelier Lumière, and zero on both runs for Boulangerie Delorme. The manual OVH debit `e0000005-0000-4000-8000-000000000001` kept bill `f0000005-0000-4000-8000-000000000001`. The sample regression compares every saved pair and automatic journal reason to the base capture (30 assignment rows followed by 29 journal rows). A populated upgrade rehearsal preserved a prior correction, its hold, the manual link and the remaining automatic links. [Exact base capture](src/fixtures/sample-assignments.txt)
 
 Run `npm test` with PostgreSQL available and a login that can create disposable databases, then `npx tsc --noEmit`. The suite covers paid context, decisions from separate CLI sessions, manual edits, changing evidence, holds, competing payments and cross-company IDs. To reproduce the two SFR scenarios alone, run `npx vitest run -t 'lists two selectable|refreshes paid context'`. Existing date windows, single-payment accounting and correction rules still apply. The automatic correction command handles automatic journal entries. Reversing a confirmed human choice requires the existing manual accounting process.
 
