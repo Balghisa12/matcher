@@ -19,6 +19,7 @@ export type Candidate = Evidence & {
   auto_eligible: boolean;
 };
 
+/** Attach automatic and review evidence to one SQL pair. The serialized result contributes to the saved review revision. */
 export function assessCandidate(row: Candidate, read: ReturnType<typeof supplierReader>, knownReferences: ReadonlySet<string>) {
   // The key order and the false value for ineligible rows are part of saved review revisions.
   return {

@@ -1,3 +1,4 @@
+-- Convert legacy money and due dates together. Invalid input aborts the upgrade so existing records can be reconciled.
 begin;
 
 -- A float4 below 2^17 has spacing less than one cent. Require the nearest

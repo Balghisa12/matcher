@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { expect, it } from 'vitest';
-import { database, admin, fixture, id, run, bill, payment, links, writeCount } from './database';
+import { database, admin, fixture, id, run, bill, payment, links, writeCount } from '../database/fixture';
 
 const review = async (...args: string[]) => (await promisify(execFile)(process.execPath,
   ['--import','tsx','main.ts', ...args], {env:{...process.env, PGDATABASE:database, PGAPPNAME:database}})).stdout;

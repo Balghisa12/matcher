@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { db } from './src/db';
-import { correctLink, runAutoMatching } from './src/matcher';
-
-import { decideSuggestion, listSuggestions } from './src/review';
+import { db } from './src/postgres/pool';
+import { correctLink } from './src/commands/correct-assignment';
+import { runAutoMatching } from './src/commands/match-payments';
+import { decideSuggestion, listSuggestions } from './src/commands/review-suggestions';
 
 async function main() {
   const args = process.argv.slice(2);

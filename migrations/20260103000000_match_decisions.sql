@@ -1,3 +1,4 @@
+-- Extend the matching schema with automatic assignment history, payment holds and a version for detecting later edits.
 begin;
 create function matching_supplier(value text) returns text
 language sql immutable strict parallel safe as $$

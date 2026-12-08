@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Client } from 'pg';
 import { expect, it } from 'vitest';
-import { database, connection, admin, fixture, id, run, bill, payment, links, writeCount } from './database';
+import { database, connection, admin, fixture, id, run, bill, payment, links, writeCount } from '../database/fixture';
 
 it('preserves the invoice chosen while the CLI is waiting', async () => {
   await bill(11,10); await bill(12,20); await payment(21,-10);
