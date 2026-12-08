@@ -6,7 +6,7 @@ export type Evidence = {
   invoice_number: string | null;
   supplier_name: string | null;
   unique_number: boolean;
-  requires_reference: boolean;
+  requires_reference: boolean | null;
   plausible_suppliers?: (string | null)[];
 };
 
@@ -79,7 +79,7 @@ export function matchReason(row: Evidence, read: ReturnType<typeof supplierReade
   return evidence;
 }
 
-export function reviewEvidence(row: Evidence, read: ReturnType<typeof supplierReader>, knownReferences: Set<string>) {
+export function reviewEvidence(row: Evidence, read: ReturnType<typeof supplierReader>, knownReferences: ReadonlySet<string>) {
   const number = row.invoice_number;
   if (!validInvoiceNumber(number) || number === row.remote_id) return null;
   const reference = row.reference === row.remote_id ? null : row.reference;

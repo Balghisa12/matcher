@@ -1,16 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { PoolClient } from 'pg';
-import { matchReason, reviewEvidence, supplierReader, type Evidence } from './evidence';
+import { assessCandidate, type Candidate } from './reconciliation/candidate';
+import { supplierReader } from './reconciliation/evidence';
 
 const candidatesSql = readFileSync(join(__dirname, 'candidates.sql'), 'utf8');
-type Candidate = Evidence & {
-  transaction_id: string; invoice_id: string;
-  claimed: boolean; invoice_status: string; original_number: string | null; bank_label: string; bank_reference: string | null;
-  amount: string; payment_date: string; assignment_version: string | null; account_id: string;
-  due_date: string; supplier: string; total: string; payments_per_bill: string | null; auto_eligible: boolean;
-};
-
 export async function loadCandidates(client: PoolClient, company: string) {
   const candidates = await client.query<Candidate>(candidatesSql, [company]);
   // Check merchant identity across the company's history, once per run.
@@ -32,10 +26,5 @@ export async function loadCandidates(client: PoolClient, company: string) {
       where company_id=$1 and matching_text(invoice_number) = any($2::text[])`, [company,references]);
     for (const row of known.rows) knownReferences.add(row.number);
   }
-  return candidates.rows.map(row => ({
-    ...row,
-    automatic: row.auto_eligible && matchReason(row, readSupplier),
-    reviewEvidence: reviewEvidence(row, readSupplier, knownReferences),
-  }));
+  return candidates.rows.map(row => assessCandidate(row, readSupplier, knownReferences));
 }
-export type Assessed = Awaited<ReturnType<typeof loadCandidates>>[number];
