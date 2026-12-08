@@ -11,9 +11,15 @@ The company has two bills from SFR for exactly €29.99.
 
 February looks tempting. But this debit could be *why January is already marked paid*. The bank named the supplier and gave no clue about the month. Assigning it to February would make the books look settled and hide the mistake.
 
-We made this a test. With the label alone, the payment stays open. Put `SFR-0126` in the bank’s reference field and it stays open because January is already paid. Put `SFR-0226` there and the matcher links February exactly once. [Follow the SFR case in the command tests](src/cli-tests/automatic.test.ts#L149)
+A **suggestion** is a bill the reviewer can choose. An **assignment** is the link saved on the payment. For this debit, the bank reference determines what happens.
 
-When the payment stays open, the reviewer sees the paid January bill for context and can select February. A **suggestion** is a bill the reviewer can choose. An **assignment** is the link actually saved on the payment. The choice and its explanation come from the same rules in both the listing and the final check. [Choice rules](src/reconciliation/suggestions.ts) · [SFR example without a database](src/reconciliation/suggestions.test.ts)
+| Bank reference | What happens to the €29.99 debit |
+| --- | --- |
+| Empty (supplier label alone) | The payment stays open. The reviewer can choose February and sees the paid January bill for context. |
+| `SFR-0126` (January) | The payment stays open. The reference identifies the already-paid January bill, so the reviewer has no selectable suggestion. |
+| `SFR-0226` (February) | The reference identifies the eligible February bill. The matcher assigns it automatically, exactly once. |
+
+The CLI tests check the saved assignments and the choices shown to the reviewer. [Automatic assignments](src/cli-tests/automatic.test.ts#L149) · [Paid January context](src/cli-tests/human-review.test.ts#L26) · [Review with a reference to a paid bill](src/cli-tests/human-review.test.ts#L172)
 
 ## Upgrade a populated database
 
@@ -70,13 +76,15 @@ The human-review base passed 81 cases. All 81 still run under their original nam
 
 - The 15 [supplier and number cases](src/reconciliation/evidence.test.ts) exercise bank labels and references. A new [choice test](src/reconciliation/suggestions.test.ts) checks the available February bill, its explanation and its paid January rival without PostgreSQL.
 - The 66 original CLI cases cover [automatic matching](src/cli-tests/automatic.test.ts), [human review](src/cli-tests/human-review.test.ts), [corrections and concurrency](src/cli-tests/corrections-concurrency.test.ts) and [upgrades and the sample](src/cli-tests/upgrades-sample.test.ts). Each suite has a private database.
-- A new [continuity test](src/cli-tests/continuity.test.ts) opens decisions with one executable and acts on them with another. Set `MATCHER_BASE_CHECKOUT` to an absolute path containing the installed base checkout when running this test.
+- In a normal `npm test` run, the continuity test opens decisions and acts on them in separate CLI processes using the current build. To check continuity across two builds, set `MATCHER_BASE_CHECKOUT` to the absolute path of a separately installed older snapshot. The older build opens the decisions and the current build acts on them in the same database. [Continuity test](src/cli-tests/continuity.test.ts)
 
 ## Following the rules in code
 
 From [the CLI](main.ts), matching, listing and human decisions all use [the loader](src/candidates.ts). The loader supplies company-specific facts to [the reconciliation domain](src/reconciliation/candidate.ts). There, [automatic and review evidence](src/reconciliation/evidence.ts) share supplier and invoice-number rules. Automatic matching can record a link directly. When a payment needs human review, [the choice rules](src/reconciliation/suggestions.ts) explain the available bills and hash the ordered evidence for every rival.
 
-[Review persistence](src/review.ts) associates the choices with durable IDs. Confirmation checks the evidence again under the same company lock that protects the assignment and reviewer record. [Automatic matching and correction](src/matcher.ts) own the separate automatic journal.
+Each review choice has a durable ID. During confirmation, PostgreSQL locks four tables shared by all companies (`transaction`, `account`, `company` and `buying_invoice`). The command selects one company by its SIREN, rechecks whether the bill is still eligible, and saves the assignment, reviewer login and decision time in one transaction. A writer for another company can therefore wait for confirmation to finish. [Table locks and company selection](src/company.ts) · [Confirmation](src/review.ts)
+
+Automatic assignments and corrections have their own journal. [Matching and correction](src/matcher.ts)
 
 ## What I would settle before live use
 
@@ -88,7 +96,7 @@ From [the CLI](main.ts), matching, listing and human decisions all use [the load
 
 ## Reviewing an uncertain payment
 
-On the €29.99 debit labelled `PRLV SEPA SFR`, the amount, dates and supplier fit both January and February. The reviewer sees both invoice numbers, due dates and statuses together. Closing the terminal leaves the payment open. When January is already paid it appears under `context`, and February is the only selectable bill. A blank number **on the bill** still needs data correction.
+With only the `PRLV SEPA SFR` label and an empty bank reference, the reviewer sees both €29.99 bills with their invoice numbers, due dates and statuses. The paid January bill appears under `context`, and February is the only selectable bill. Closing the terminal leaves the payment open. If the bank explicitly references the paid January bill, the review list offers no choice for this debit. A blank number **on the bill** still needs data correction.
 
 Run these commands against your disposable database. For an existing installation, follow the populated upgrade sequence above.
 
