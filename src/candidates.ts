@@ -5,6 +5,7 @@ import { assessCandidate, type Candidate } from './reconciliation/candidate';
 import { supplierReader } from './reconciliation/evidence';
 
 const candidatesSql = readFileSync(join(__dirname, 'candidates.sql'), 'utf8');
+/** Read the ordered payment/bill pairs for one company and assess them against its supplier history and known invoice numbers. */
 export async function loadCandidates(client: PoolClient, company: string) {
   const candidates = await client.query<Candidate>(candidatesSql, [company]);
   // Check merchant identity across the company's history, once per run.

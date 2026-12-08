@@ -4,6 +4,7 @@ import { withCompany } from './company';
 import { loadCandidates } from './candidates';
 import { syncSuggestions } from './review';
 
+/** Journal one run, refresh review choices and save eligible assignments together. Resolve to the number of new journalled links, including zero on a repeat run. */
 export function runAutoMatching(siren: string, run = randomUUID()) {
   return withCompany(siren, async (client, company) => {
     await client.query('insert into match_run(id,company_id,matcher_version) values ($1,$2,$3)',
@@ -34,6 +35,7 @@ export function runAutoMatching(siren: string, run = randomUUID()) {
   });
 }
 
+/** Restore the previous assignment and pause matching only while the journalled version is current. Repeating a completed correction returns its status. */
 export function correctLink(siren: string, run: string, payment: string, invoice: string) {
   return withCompany(siren, async (client, company) => {
     const result = await client.query(`
