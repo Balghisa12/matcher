@@ -8,6 +8,7 @@ async function runSqlFiles(directory: string) {
   }
 }
 
+/** Replace the connected database’s public schema with the migrated and seeded sample, then refresh planner statistics. */
 async function reset() {
   await db.query('drop schema public cascade');
   await db.query('create schema public');

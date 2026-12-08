@@ -12,8 +12,7 @@ export type Evidence = {
 
 const paymentPrefixes = new Set(['vir', 'prlv', 'sepa', 'cb', 'transfert']);
 
-// Build this lookup once per run. Only extend a reading if it is still the
-// beginning of a known name, even when a repeated number could be part of it.
+/** Index normalized company supplier names once. The returned reader finds full names that can explain the label words, allowing bank markers and a supplied invoice token. */
 export function supplierReader(names: Iterable<string | null>) {
   const suppliers = new Set<string>();
   const prefixes = new Set<string>();
@@ -41,12 +40,14 @@ export function supplierReader(names: Iterable<string | null>) {
   };
 }
 
+/** Exclude blank invoice numbers and the bank’s own tracking ID before treating either bank field as invoice evidence. */
 function invoiceIdentifiers(row: Evidence) {
   const number = row.invoice_number;
   if (!number || number === row.remote_id || !/[^\p{White_Space}\uFEFF]/u.test(number)) return null;
   return { number, reference: row.reference === row.remote_id ? null : row.reference };
 }
 
+/** Accept a full supplier reading or a reading with a separate invoice token. Competing interpretations can make either reading unsafe. */
 function supplierEvidence(row: Evidence, read: ReturnType<typeof supplierReader>, number: string,
   explicitNumber: boolean): 'supplier' | 'label_number' | null {
   if (!row.label || !row.supplier_name) return null;
@@ -69,6 +70,7 @@ function supplierEvidence(row: Evidence, read: ReturnType<typeof supplierReader>
   return 'label_number';
 }
 
+/** Return the journal reason supported by normalized bank text, or null when the supplier or required invoice number is ambiguous or missing. */
 export function automaticReason(row: Evidence, read: ReturnType<typeof supplierReader>): string | null {
   const identifiers = invoiceIdentifiers(row);
   if (!identifiers) return null;
@@ -81,6 +83,7 @@ export function automaticReason(row: Evidence, read: ReturnType<typeof supplierR
   return evidence;
 }
 
+/** Classify the evidence a reviewer can use. An unknown bank reference may be shown, while a reference to a different known company bill rules this choice out. */
 export function reviewEvidence(row: Evidence, read: ReturnType<typeof supplierReader>, knownReferences: ReadonlySet<string>) {
   const identifiers = invoiceIdentifiers(row);
   if (!identifiers) return null;
@@ -93,6 +96,7 @@ export function reviewEvidence(row: Evidence, read: ReturnType<typeof supplierRe
   return 'supplier';
 }
 
+/** Test automatic text evidence using the supplied plausible supplier names, falling back to the row’s supplier. */
 export function corroboratesInvoice(row: Evidence): boolean {
   return automaticReason(row, supplierReader(row.plausible_suppliers ?? [row.supplier_name])) !== null;
 }

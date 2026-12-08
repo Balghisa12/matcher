@@ -1,12 +1,14 @@
 import type { PoolClient } from 'pg';
 import { db } from './db';
 
+/** Read a PostgreSQL timeout in positive whole milliseconds. Reject invalid overrides before opening a transaction. */
 function timeout(name: string, fallback: number) {
   const ms = Number(process.env[name] ?? fallback);
   if (!Number.isInteger(ms) || ms < 1 || ms > 2147483647) throw new Error('Invalid ' + name);
   return ms + 'ms';
 }
 
+/** Run work with the resolved company ID under table locks and return its result after commit. A failed operation discards the connection so unfinished writes roll back. */
 export async function withCompany<T>(siren: string, work: (client: PoolClient, company: string) => Promise<T>) {
   const limits = [timeout('MATCH_LOCK_MS', 2000), timeout('MATCH_STATEMENT_MS', 5000),
     timeout('MATCH_IDLE_MS', 3000)];

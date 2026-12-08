@@ -4,6 +4,7 @@ import type { AssessedCandidate } from './reconciliation/candidate';
 import { reviewGroups } from './reconciliation/suggestions';
 import { withCompany } from './company';
 
+/** Refresh pending choices from the complete assessed company snapshot in the caller’s transaction. Return groups with durable choice IDs, preserving human decisions. */
 export async function syncSuggestions(client: PoolClient, company: string, rows: AssessedCandidate[]) {
   const groups = reviewGroups(rows);
   const proposed = groups.flatMap(group => group.choices.map(choice => ({
@@ -33,11 +34,13 @@ export async function syncSuggestions(client: PoolClient, company: string, rows:
   });
 }
 
+/** Refresh one company’s suggestions and return the pending choices with the revision needed to act on each group. */
 export function listSuggestions(siren: string) {
   return withCompany(siren, async (client, company) =>
     syncSuggestions(client, company, await loadCandidates(client, company)));
 }
 
+/** Recheck a saved choice under lock and return its outcome as text. Confirmation assigns the bill and closes competing choices. Both accepted actions record the database login and time. */
 export function decideSuggestion(action: 'confirm' | 'dismiss', siren: string, id: string, revision: string) {
   return withCompany(siren, async (client, company) => {
     await syncSuggestions(client, company, await loadCandidates(client, company));

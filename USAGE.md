@@ -130,6 +130,8 @@ On a fresh disposable sample, run this from the checkout root before the first m
 
 ## Where to read the code
 
+Follow the SFR payment from the command line to its saved assignment in the [file and function guide](CODE_GUIDE.md).
+
 | To follow a payment | Start here |
 | --- | --- |
 | See which command runs and which company it selects | [CLI entry point](main.ts) · [Company lookup](src/company.ts) |
